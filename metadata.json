@@ -1,0 +1,6 @@
+{
+  "name": "Lumen",
+  "description": "A minimalist cognitive training game featuring Pattern Matrix, Stroop Reflex, Quick Math Sprint, and Sequence Trail.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
