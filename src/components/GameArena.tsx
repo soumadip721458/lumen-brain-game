@@ -15,6 +15,7 @@ import { GameHud } from './GameHud';
 import { PauseModal } from './PauseModal';
 import { ChimpGridGame } from './games/ChimpGridGame';
 import { DualNBackGame } from './games/DualNBackGame';
+import { LaserBounceGame } from './games/LaserBounceGame';
 import { LogicDeductorGame } from './games/LogicDeductorGame';
 import { OddOneOutGame } from './games/OddOneOutGame';
 import { PatternMatrixGame } from './games/PatternMatrixGame';
@@ -280,6 +281,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
         return <OddOneOutGame {...sharedProps} />;
       case 'chimp-grid':
         return <ChimpGridGame {...sharedProps} />;
+      case 'laser-bounce':
+        return <LaserBounceGame {...sharedProps} />;
     }
   };
 

@@ -202,6 +202,30 @@ const GAME_COPY: Record<GameId, Record<Language, LocalizedGameCopy>> = {
       ],
     },
   },
+  'laser-bounce': {
+    en: {
+      title: 'Laser Bounce',
+      domain: 'Spatial Logic & Reflex',
+      description:
+        'Rotate 45° mirrors on a neon grid to bounce a live laser beam around dark walls and charge the Target Core.',
+      controlsHint: 'Tap mirrors to rotate 90° · Esc Pause · M Mute',
+      howToPlay: [
+        'Tap any 45° mirror tile (/ or \\) to rotate it 90° and redirect the live neon laser beam around dark blocker walls toward the glowing Target Core.',
+        'Completing the circuit triggers a charge-up burst, awards move and speed bonuses, and scales infinitely from 5×5 to 7×7 grids.',
+      ],
+    },
+    bn: {
+      title: 'লেজার বাউন্স',
+      domain: 'স্পেশাল লজিক ও রিফ্লেক্স',
+      description:
+        'নিয়ন গ্রিডে ৪৫° আয়নাগুলো ঘুরিয়ে জীবন্ত লেজার রশ্মি দেয়াল এড়িয়ে টার্গেট কোরে পৌঁছে দিন।',
+      controlsHint: 'আয়নায় ট্যাপ করে ৯০° ঘোরান · Esc বিরতি · M মিউট',
+      howToPlay: [
+        'যেকোনো ৪৫° আয়না (/ বা \\) ট্যাপ করে ৯০° ঘোরান এবং কালো দেয়াল এড়িয়ে জীবন্ত লেজার রশ্মিটিকে উজ্জ্বল টার্গেট কোরে নিয়ে যান।',
+        'সার্কিট সম্পূর্ণ হলেই কোর চার্জ বিস্ফোরণ হবে, কম চালে ও দ্রুত সমাধানের বোনাস পাবেন এবং গ্রিড ৫×৫ থেকে অসীম ৭×৭ লেভেলে বড় হবে।',
+      ],
+    },
+  },
 };
 
 export function getLocalizedGame(gameId: GameId, lang: Language): LocalizedGameCopy {

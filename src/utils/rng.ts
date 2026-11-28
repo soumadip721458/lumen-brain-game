@@ -98,6 +98,7 @@ const GAME_TO_SHORT_CODE: Record<GameId, string> = {
   'logic-deductor': 'ld',
   'odd-one-out': 'oo',
   'chimp-grid': 'cg',
+  'laser-bounce': 'lb',
 };
 
 const SHORT_CODE_TO_GAME: Record<string, GameId> = {
@@ -109,6 +110,7 @@ const SHORT_CODE_TO_GAME: Record<string, GameId> = {
   ld: 'logic-deductor',
   oo: 'odd-one-out',
   cg: 'chimp-grid',
+  lb: 'laser-bounce',
 };
 
 function resolveGameId(raw: string | null): GameId | null {

@@ -202,8 +202,8 @@ export const LegalModal: React.FC<LegalModalProps> = ({ page, onClose }) => {
             <div className="space-y-5">
               <p className="text-slate-300/90">
                 {isBn
-                  ? 'লুমেন হলো একটি আধুনিক ও মিনিমালিস্ট ব্রেইন-ট্রেনিং ওয়েব গেম, যা ৮টি দ্রুতগতির এবং অসীম লেভেলযুক্ত অনুশীলনের মাধ্যমে আপনার স্মৃতি, মনোযোগ, যুক্তি ও দ্রুততা শানিত করতে সাহায্য করে।'
-                  : 'Lumen is a minimalist brain-training web game designed to sharpen memory, focus, logic, and processing speed through eight rapid-fire drills with infinite level progression.'}
+                  ? 'লুমেন হলো একটি আধুনিক ও মিনিমালিস্ট ব্রেইন-ট্রেনিং ওয়েব গেম, যা ৯টি দ্রুতগতির এবং অসীম লেভেলযুক্ত অনুশীলনের মাধ্যমে আপনার স্মৃতি, মনোযোগ, যুক্তি ও দ্রুততা শানিত করতে সাহায্য করে।'
+                  : 'Lumen is a minimalist brain-training web game designed to sharpen memory, focus, logic, and processing speed through nine rapid-fire drills with infinite level progression.'}
               </p>
 
               <div className="divide-y divide-slate-800/80 rounded-xl border border-slate-800 bg-[#0B111E]">

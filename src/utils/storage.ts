@@ -51,6 +51,7 @@ const GAME_BENCHMARKS: Record<GameId, { targetScore: number; idealReactionMs: nu
   'logic-deductor': { targetScore: 2600, idealReactionMs: 1650 },
   'odd-one-out': { targetScore: 2900, idealReactionMs: 820 },
   'chimp-grid': { targetScore: 2400, idealReactionMs: 620 },
+  'laser-bounce': { targetScore: 2500, idealReactionMs: 780 },
 };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -144,6 +145,7 @@ export function createDefaultPlayerData(): StorageState {
       'logic-deductor': createEmptyStats(),
       'odd-one-out': createEmptyStats(),
       'chimp-grid': createEmptyStats(),
+      'laser-bounce': createEmptyStats(),
     },
     dailyHistory: {},
     dailyTasks: {},

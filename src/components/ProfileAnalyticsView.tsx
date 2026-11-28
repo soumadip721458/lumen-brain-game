@@ -44,7 +44,7 @@ const DOMAIN_GAME_IDS: Record<CognitiveDomainId, GameId[]> = {
   memory: ['pattern-matrix', 'dual-n-back', 'chimp-grid'],
   focus: ['stroop-reflex'],
   speed: ['sequence-trail', 'quick-math'],
-  logic: ['logic-deductor', 'odd-one-out'],
+  logic: ['logic-deductor', 'odd-one-out', 'laser-bounce'],
 };
 
 const RankCrest: React.FC<{ rank: CognitiveRank }> = ({ rank }) => (

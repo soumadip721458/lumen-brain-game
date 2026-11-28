@@ -58,6 +58,7 @@ const REACTION_BENCHMARKS: Record<GameId, number> = {
   'logic-deductor': 1600,
   'odd-one-out': 820,
   'chimp-grid': 620,
+  'laser-bounce': 780,
 };
 
 const SCORE_BENCHMARKS: Record<GameId, number> = {
@@ -69,6 +70,7 @@ const SCORE_BENCHMARKS: Record<GameId, number> = {
   'logic-deductor': 2600,
   'odd-one-out': 2900,
   'chimp-grid': 2400,
+  'laser-bounce': 2500,
 };
 
 const DOMAIN_DEFS: Array<{
@@ -115,8 +117,8 @@ const DOMAIN_DEFS: Array<{
     id: 'logic',
     label: 'Logic & Spatial Reasoning',
     shortLabel: 'Logic',
-    games: ['logic-deductor', 'odd-one-out'],
-    gameTitles: ['Logic Deductor', 'Odd One Out Matrix'],
+    games: ['logic-deductor', 'odd-one-out', 'laser-bounce'],
+    gameTitles: ['Logic Deductor', 'Odd One Out Matrix', 'Laser Bounce'],
     accentHex: '#A78BFA',
     accentTextClass: 'text-violet-300',
     accentBarClass: 'bg-violet-400',

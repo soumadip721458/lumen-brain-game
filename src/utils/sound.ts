@@ -158,6 +158,27 @@ class SoundEngine {
       gain: urgent ? 0.04 : 0.025,
     });
   }
+
+  /** Crisp optical mirror click + 12ms haptic pulse for Laser Bounce */
+  public playLaserClick(): void {
+    this.vibrate(12);
+    this.playTone(760, 0.045, { type: 'triangle', gain: 0.055, endFreq: 1380 });
+    this.playTone(1520, 0.035, { type: 'sine', gain: 0.025, delaySec: 0.012, endFreq: 1180 });
+  }
+
+  /** Satisfying Target Core charge-up burst + celebration haptic pulse */
+  public playLaserBurst(): void {
+    this.vibrate(60);
+    this.playTone(392, 0.22, { type: 'sawtooth', gain: 0.032, endFreq: 880 });
+    const chord = [587.33, 783.99, 1046.5, 1318.51];
+    chord.forEach((freq, i) => {
+      this.playTone(freq, 0.26, {
+        type: i >= 2 ? 'sine' : 'triangle',
+        gain: 0.055,
+        delaySec: 0.04 + i * 0.045,
+      });
+    });
+  }
 }
 
 export const soundEngine = new SoundEngine();

@@ -558,6 +558,147 @@ const ChimpGridDemo: React.FC<{ lang: Language }> = ({ lang }) => {
   );
 };
 
+const LaserBounceDemo: React.FC<{ lang: Language }> = ({ lang }) => {
+  const isBn = lang === 'bn';
+  const [step, setStep] = useState(0);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setStep((s) => (s + 1) % 3), 1150);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // 3x3 mini grid: Emitter at (2,0) shooting RIGHT, Mirror at (2,2), Target Core at (0,2), Blocker wall at (1,1)
+  // step 0: mirror is '\' (beam bounces down out of bounds)
+  // step 1: tap mirror -> rotates to '/' -> beam bounces UP into Target Core!
+  // step 2: Core charged emerald burst!
+  const aligned = step >= 1;
+  const charged = step === 2;
+
+  return (
+    <div className="flex flex-col items-center">
+      <div className="mb-2.5 text-center text-xs font-medium text-cyan-300">
+        {step === 0
+          ? isBn
+            ? '১. লেজারটি আয়নায় লেগে নিচে চলে যাচ্ছে'
+            : '1. Beam misses core — tap the mirror to rotate 90°'
+          : step === 1
+            ? isBn
+              ? '২. আয়না ঘোরানো মাত্র রশ্মি উপরে প্রতিফলিত হয়!'
+              : '2. Mirror rotates to / — beam reflects straight up!'
+            : isBn
+              ? '৩. টার্গেট কোর চার্জড · +180 পয়েন্ট!'
+              : '3. Target Core charged · +180 pts!'}
+      </div>
+
+      <div className="relative h-36 w-36 rounded-xl border border-slate-800 bg-[#0A101C] p-2">
+        <div className="relative h-full w-full">
+          <div className="grid h-full w-full grid-cols-3 grid-rows-3 gap-1.5">
+            {Array.from({ length: 9 }, (_, i) => {
+              const r = Math.floor(i / 3);
+              const c = i % 3;
+              const isEmitter = r === 2 && c === 0;
+              const isTarget = r === 0 && c === 2;
+              const isMirror = r === 2 && c === 2;
+              const isWall = r === 1 && c === 1;
+
+              if (isWall) {
+                return (
+                  <div
+                    key={i}
+                    className="rounded-md border border-slate-700/70 bg-[#050810]"
+                  />
+                );
+              }
+              if (isEmitter) {
+                return (
+                  <div
+                    key={i}
+                    className="flex items-center justify-center rounded-md border border-cyan-400/70 bg-cyan-500/20 text-[10px] font-bold text-cyan-200"
+                  >
+                    ▶
+                  </div>
+                );
+              }
+              if (isTarget) {
+                return (
+                  <div
+                    key={i}
+                    className={`flex items-center justify-center rounded-md border transition-all duration-200 ${
+                      charged
+                        ? 'border-emerald-300 bg-emerald-400/30 shadow-[0_0_16px_rgba(52,211,153,0.65)]'
+                        : 'border-amber-400/75 bg-amber-400/15'
+                    }`}
+                  >
+                    <span
+                      className={`h-3 w-3 rounded-full border-2 ${
+                        charged ? 'border-emerald-200 bg-emerald-300' : 'border-amber-300'
+                      }`}
+                    />
+                  </div>
+                );
+              }
+              if (isMirror) {
+                return (
+                  <div
+                    key={i}
+                    className={`relative flex items-center justify-center rounded-md border transition-all duration-200 ${
+                      charged
+                        ? 'border-emerald-300 bg-emerald-400/20'
+                        : 'border-cyan-300/80 bg-cyan-400/15'
+                    }`}
+                  >
+                    <div
+                      className="flex h-full w-full items-center justify-center transition-transform duration-200"
+                      style={{ transform: aligned ? 'rotate(0deg)' : 'rotate(90deg)' }}
+                    >
+                      <div className="h-[3px] w-[72%] -rotate-45 rounded-full bg-white shadow-[0_0_8px_#22D3EE]" />
+                    </div>
+                    {step === 1 && (
+                      <MousePointerClick className="absolute -right-2 -bottom-2 h-4 w-4 text-white drop-shadow" />
+                    )}
+                  </div>
+                );
+              }
+              return (
+                <div
+                  key={i}
+                  className="rounded-md border border-slate-800/60 bg-[#10192A]"
+                />
+              );
+            })}
+          </div>
+
+          <svg
+            viewBox="0 0 300 300"
+            className="pointer-events-none absolute inset-0 h-full w-full"
+            aria-hidden="true"
+          >
+            <polyline
+              fill="none"
+              stroke={charged ? '#34D399' : '#22D3EE'}
+              strokeOpacity="0.4"
+              strokeWidth="12"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              points={aligned ? '75,250 250,250 250,50' : '75,250 250,250 250,295'}
+            />
+            <polyline
+              fill="none"
+              stroke={charged ? '#A7F3D0' : '#E0F2FE'}
+              strokeWidth="4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              points={aligned ? '75,250 250,250 250,50' : '75,250 250,250 250,295'}
+            />
+            <circle cx="250" cy="250" r="8" fill="#FFFFFF" />
+            {charged && <circle cx="250" cy="50" r="18" fill="#34D399" fillOpacity="0.55" />}
+          </svg>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 const DemoForGame: React.FC<{ gameId: GameId; lang: Language }> = ({ gameId, lang }) => {
   switch (gameId) {
     case 'pattern-matrix':
@@ -576,6 +717,8 @@ const DemoForGame: React.FC<{ gameId: GameId; lang: Language }> = ({ gameId, lan
       return <OddOneOutDemo lang={lang} />;
     case 'chimp-grid':
       return <ChimpGridDemo lang={lang} />;
+    case 'laser-bounce':
+      return <LaserBounceDemo lang={lang} />;
   }
 };
 

@@ -8,7 +8,8 @@ export type GameId =
   | 'dual-n-back'
   | 'logic-deductor'
   | 'odd-one-out'
-  | 'chimp-grid';
+  | 'chimp-grid'
+  | 'laser-bounce';
 
 export type GamePhase =
   | 'HOME'
@@ -241,6 +242,14 @@ export const GAME_LIST: GameMeta[] = [
     description: 'Memorize scattered numbers 1 to N; tapping 1 hides the rest behind glowing cards—recall them in ascending order.',
     accent: 'emerald',
     controlsHint: 'Tap 1 to hide, then recall 2–N · Esc Pause · M Mute',
+  },
+  {
+    id: 'laser-bounce',
+    title: 'Laser Bounce',
+    domain: 'Spatial Logic & Reflex',
+    description: 'Rotate 45° mirrors on a neon grid to bounce a live laser beam around dark walls and charge the Target Core.',
+    accent: 'cyan',
+    controlsHint: 'Tap mirrors to rotate 90° · Esc Pause · M Mute',
   },
 ];
 

@@ -197,5 +197,36 @@ export const GameGlyph: React.FC<{ gameId: GameId; className?: string }> = ({
           <rect x="30.2" y="30.2" width="3.6" height="3.6" rx="0.8" transform="rotate(45 32 32)" fill="#083344" fillOpacity="0.55" />
         </svg>
       );
+    case 'laser-bounce':
+      return (
+        <svg viewBox="0 0 44 44" fill="none" className={className} aria-hidden="true">
+          <rect x="4" y="4" width="36" height="36" rx="8" fill="#0F172A" stroke="#1E293B" strokeWidth="1.2" />
+          {/* Glowing bounced laser path */}
+          <path
+            d="M11 31H31V13"
+            stroke="#22D3EE"
+            strokeOpacity="0.32"
+            strokeWidth="5.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M11 31H31V13"
+            stroke="#67E8F9"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          {/* 45-degree mirror blade at corner (31,31) */}
+          <line x1="26" y1="36" x2="36" y2="26" stroke="#F8FAFC" strokeWidth="2.6" strokeLinecap="round" />
+          {/* Reflection spark */}
+          <circle cx="31" cy="31" r="2.2" fill="#FFFFFF" />
+          {/* Emitter node */}
+          <rect x="7" y="27" width="8" height="8" rx="2.2" fill="#083344" stroke="#22D3EE" strokeWidth="1.5" />
+          {/* Target Core */}
+          <circle cx="31" cy="12" r="4.8" fill="#34D399" fillOpacity="0.22" stroke="#34D399" strokeWidth="1.8" />
+          <circle cx="31" cy="12" r="1.8" fill="#A7F3D0" />
+        </svg>
+      );
   }
 };

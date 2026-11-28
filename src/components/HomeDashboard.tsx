@@ -190,8 +190,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             </h1>
             <p className="mt-3 max-w-xl text-base leading-relaxed text-slate-300/90">
               {isBn
-                ? 'অসীম লেভেল বৃদ্ধি, ধারাবাহিক গুণিতক এবং বন্ধুর সাথে সিডেড চ্যালেঞ্জসহ ৮টি ৬০-সেকেন্ডের ব্রেইন অনুশীলন।'
-                : 'Eight 60-second drills with infinite difficulty progression, streak multipliers, and seeded friend battles.'}
+                ? 'অসীম লেভেল বৃদ্ধি, ধারাবাহিক গুণিতক এবং বন্ধুর সাথে সিডেড চ্যালেঞ্জসহ ৯টি ৬০-সেকেন্ডের ব্রেইন অনুশীলন।'
+                : 'Nine 60-second drills with infinite difficulty progression, streak multipliers, and seeded friend battles.'}
             </p>
 
             <div className="mt-6 flex flex-wrap items-center gap-3">
