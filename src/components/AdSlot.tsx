@@ -40,7 +40,16 @@ export const AD_BANNER_CONFIG = {
    * Example — Monetag Banner:
    * `<script async src="https://your-monetag-domain.com/tag.min.js" data-zone="XXXXXXX"></script>`
    */
-  bannerHtml: ``,
+  bannerHtml: `<script>
+  atOptions = {
+    'key' : 'aadbdd7364e10dc4ff16fc9d1a4bbfac',
+    'format' : 'iframe',
+    'height' : 50,
+    'width' : 320,
+    'params' : {}
+  };
+</script>
+<script data-cfasync="false" src="https://bicea.org/22/aadbdd7364e10dc4ff16fc9d1a4bbfac"></script>`,
 
   /**
    * Optional Mobile-Only Banner Snippet (320x50 for screens < 640px).
@@ -277,13 +286,13 @@ export const AdSlot: React.FC<AdSlotProps> = ({
       id={id}
       data-ad-slot={slotName}
       data-ad-configured="true"
-      className={`relative flex w-full max-w-[320px] items-center justify-between gap-2.5 overflow-hidden rounded-lg border border-slate-800/80 bg-[#0B1220] px-3 sm:max-w-[728px] sm:px-3.5 ${heightClass}`}
+      className={`relative flex w-full max-w-[320px] items-center justify-center overflow-hidden rounded-lg border border-slate-800/80 bg-[#0B1220] px-0 sm:max-w-[728px] sm:justify-between sm:gap-2.5 sm:px-3.5 ${heightClass}`}
     >
-      <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+      <span className="hidden shrink-0 text-[10px] font-semibold uppercase tracking-wider text-slate-400 sm:inline">
         {isBn ? 'বিজ্ঞাপন' : 'Advertisement'}
       </span>
 
-      {/* Live script mount target (fixed height prevents Cumulative Layout Shift) */}
+      {/* Live script mount target (full 320x50 unclipped on mobile, centered on desktop) */}
       <div
         ref={mountRef}
         className="flex h-full min-w-0 flex-1 items-center justify-center overflow-hidden"
