@@ -7,7 +7,8 @@ export type GameId =
   | 'sequence-trail'
   | 'dual-n-back'
   | 'logic-deductor'
-  | 'odd-one-out';
+  | 'odd-one-out'
+  | 'chimp-grid';
 
 export type GamePhase =
   | 'HOME'
@@ -132,6 +133,7 @@ export interface MiniGameProps {
   level: number;
   streak: number;
   onRecordAction: (action: MiniGameAction) => void;
+  onEndRoundEarly?: () => void;
 }
 
 export type SessionMode =
@@ -231,6 +233,14 @@ export const GAME_LIST: GameMeta[] = [
     description: 'Spot the single tile with a subtle rotation, missing segment, or shade shift before time runs out.',
     accent: 'rose',
     controlsHint: 'Tap the odd tile · Esc Pause · M Mute',
+  },
+  {
+    id: 'chimp-grid',
+    title: 'Chimp Grid',
+    domain: 'Photographic Memory',
+    description: 'Memorize scattered numbers 1 to N; tapping 1 hides the rest behind glowing cards—recall them in ascending order.',
+    accent: 'emerald',
+    controlsHint: 'Tap 1 to hide, then recall 2–N · Esc Pause · M Mute',
   },
 ];
 

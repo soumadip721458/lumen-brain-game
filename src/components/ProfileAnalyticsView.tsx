@@ -41,7 +41,7 @@ interface ProfileAnalyticsViewProps {
 }
 
 const DOMAIN_GAME_IDS: Record<CognitiveDomainId, GameId[]> = {
-  memory: ['pattern-matrix', 'dual-n-back'],
+  memory: ['pattern-matrix', 'dual-n-back', 'chimp-grid'],
   focus: ['stroop-reflex'],
   speed: ['sequence-trail', 'quick-math'],
   logic: ['logic-deductor', 'odd-one-out'],

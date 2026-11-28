@@ -57,6 +57,7 @@ const REACTION_BENCHMARKS: Record<GameId, number> = {
   'quick-math': 1150,
   'logic-deductor': 1600,
   'odd-one-out': 820,
+  'chimp-grid': 620,
 };
 
 const SCORE_BENCHMARKS: Record<GameId, number> = {
@@ -67,6 +68,7 @@ const SCORE_BENCHMARKS: Record<GameId, number> = {
   'quick-math': 3200,
   'logic-deductor': 2600,
   'odd-one-out': 2900,
+  'chimp-grid': 2400,
 };
 
 const DOMAIN_DEFS: Array<{
@@ -83,8 +85,8 @@ const DOMAIN_DEFS: Array<{
     id: 'memory',
     label: 'Memory',
     shortLabel: 'Memory',
-    games: ['pattern-matrix', 'dual-n-back'],
-    gameTitles: ['Pattern Matrix', 'Dual N-Back Lite'],
+    games: ['pattern-matrix', 'dual-n-back', 'chimp-grid'],
+    gameTitles: ['Pattern Matrix', 'Dual N-Back Lite', 'Chimp Grid'],
     accentHex: '#22D3EE',
     accentTextClass: 'text-cyan-300',
     accentBarClass: 'bg-cyan-400',
@@ -209,16 +211,18 @@ export function computeCognitiveAnalytics(state: StorageState): CognitiveAnalyti
     const gameMasteries = def.games.map((id) => computeGameMastery(state, id));
     const playedGames = def.games.filter((id) => state.stats[id].gamesPlayed > 0);
 
-    // Weighted domain power: average across games in domain, granting partial credit smoothly when 1 of 2 is played
+    // Weighted domain power: smooth monotonic coverage scaling for 1, 2, or 3+ games per domain
     let rawPower = 0;
     if (playedGames.length > 0) {
       const sum = gameMasteries.reduce((acc, v) => acc + v, 0);
       if (def.games.length === 1) {
         rawPower = sum;
       } else {
-        // Playing 1 of 2 yields 72% of single-game mastery; playing both averages full mastery
-        rawPower =
-          playedGames.length === def.games.length ? sum / def.games.length : sum * 0.72;
+        const avgPlayed = sum / playedGames.length;
+        const coverageRatio = playedGames.length / def.games.length;
+        const coverageWeight =
+          playedGames.length === def.games.length ? 1 : 0.44 + coverageRatio * 0.56;
+        rawPower = avgPlayed * coverageWeight;
       }
     }
 

@@ -13,6 +13,7 @@ import { getLocalizedGame } from '../utils/i18n';
 import { soundEngine } from '../utils/sound';
 import { GameHud } from './GameHud';
 import { PauseModal } from './PauseModal';
+import { ChimpGridGame } from './games/ChimpGridGame';
 import { DualNBackGame } from './games/DualNBackGame';
 import { LogicDeductorGame } from './games/LogicDeductorGame';
 import { OddOneOutGame } from './games/OddOneOutGame';
@@ -259,6 +260,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
       level: live.level,
       streak: live.streak,
       onRecordAction: handleRecordAction,
+      onEndRoundEarly: finalizeRound,
     };
 
     switch (game.id) {
@@ -276,6 +278,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
         return <LogicDeductorGame {...sharedProps} />;
       case 'odd-one-out':
         return <OddOneOutGame {...sharedProps} />;
+      case 'chimp-grid':
+        return <ChimpGridGame {...sharedProps} />;
     }
   };
 

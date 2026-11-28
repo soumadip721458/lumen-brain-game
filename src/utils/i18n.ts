@@ -178,6 +178,30 @@ const GAME_COPY: Record<GameId, Record<Language, LocalizedGameCopy>> = {
       ],
     },
   },
+  'chimp-grid': {
+    en: {
+      title: 'Chimp Grid',
+      domain: 'Photographic Memory',
+      description:
+        'Memorize numbers 1 to N on the grid; tapping 1 hides the rest behind glowing cards—recall them in ascending order.',
+      controlsHint: 'Tap 1 to hide, then recall 2–N · Esc Pause · M Mute',
+      howToPlay: [
+        'Snapshot the positions of numbers 1 to N during the 3-second peek—tapping 1 immediately hides all remaining numbers behind glowing cards and awards a speed bonus.',
+        'Tap the hidden cards in exact ascending order (2, 3, 4…) to climb infinite levels, while wrong taps reveal the missed tile and cost a life.',
+      ],
+    },
+    bn: {
+      title: 'চিম্প গ্রিড',
+      domain: 'ফটোগ্রাফিক মেমোরি',
+      description:
+        'গ্রিডে ১ থেকে N পর্যন্ত সংখ্যার অবস্থান মনে রাখুন; ১ ট্যাপ করলেই বাকিগুলো উজ্জ্বল কার্ডে ঢেকে যাবে—সঠিক ক্রমে ট্যাপ করুন।',
+      controlsHint: '১ ট্যাপ করে ঢাকুন, এরপর ২–N ট্যাপ করুন · Esc বিরতি · M মিউট',
+      howToPlay: [
+        '৩ সেকেন্ডের মধ্যে গ্রিডের ১ থেকে N পর্যন্ত সংখ্যার অবস্থান চোখে গেঁথে নিন—১ ট্যাপ করা মাত্র বাকি সব সংখ্যা উজ্জ্বল কার্ডে ঢেকে যাবে এবং দ্রুত শুরু বোনাস পাবেন।',
+        'স্মৃতি থেকে ২, ৩, ৪… সঠিক ক্রমে কার্ডগুলোতে ট্যাপ করে অসীম লেভেলে উঠুন; ভুল ট্যাপ করলে সঠিক ঘরটি দেখাবে ও একটি লাইফ কমে যাবে।',
+      ],
+    },
+  },
 };
 
 export function getLocalizedGame(gameId: GameId, lang: Language): LocalizedGameCopy {

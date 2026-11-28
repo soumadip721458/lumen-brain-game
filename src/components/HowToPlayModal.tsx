@@ -476,6 +476,88 @@ const OddOneOutDemo: React.FC<{ lang: Language }> = ({ lang }) => {
   );
 };
 
+const ChimpGridDemo: React.FC<{ lang: Language }> = ({ lang }) => {
+  const isBn = lang === 'bn';
+  const [step, setStep] = useState(0);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setStep((s) => (s + 1) % 6), 900);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // 3x2 grid placing numbers 1..4 on indices 0, 2, 3, 5
+  const cellToNum: Record<number, number> = { 0: 1, 2: 3, 3: 2, 5: 4 };
+  const isPeek = step === 0;
+  const clearedUpTo = step; // step 1 taps 1 (hides 2..4), step 2 taps 2, step 3 taps 3, step 4 taps 4, step 5 cleared!
+  const isCleared = step >= 4;
+
+  return (
+    <div className="flex flex-col items-center">
+      <div className="mb-2.5 text-center text-xs font-medium text-emerald-300">
+        {isPeek
+          ? isBn
+            ? '১. সংখ্যা ১ থেকে ৪-এর অবস্থান মনে রাখুন'
+            : '1. Snapshot numbers 1 to 4 on the grid'
+          : step === 1
+            ? isBn
+              ? '২. ১ ট্যাপ করলেই বাকিগুলো ঢেকে যাবে!'
+              : '2. Tapping 1 hides 2–4 behind glowing cards!'
+            : isCleared
+              ? isBn
+                ? '৪. নিখুঁত ফটোগ্রাফিক স্মৃতি · নতুন লেভেল!'
+                : '4. Flawless recall · Level up!'
+              : isBn
+                ? `৩. স্মৃতি থেকে #${step + 1} ট্যাপ করুন`
+                : `3. Tap hidden #${step + 1} from memory`}
+      </div>
+
+      <div className="grid w-40 grid-cols-3 gap-1.5 rounded-xl border border-slate-800 bg-[#0A101C] p-2">
+        {Array.from({ length: 6 }, (_, idx) => {
+          const num = cellToNum[idx];
+          if (!num) {
+            return (
+              <div
+                key={idx}
+                className="aspect-square rounded-lg border border-slate-800/50 bg-[#0D1524]"
+              />
+            );
+          }
+
+          const cleared = num <= clearedUpTo;
+          const hidden = !isPeek && !cleared;
+          const isActiveTap = num === step && step >= 1 && step <= 4;
+
+          return (
+            <div
+              key={idx}
+              className={`font-mono-tabular relative flex aspect-square items-center justify-center rounded-lg border text-sm font-bold transition-all duration-200 ${
+                cleared
+                  ? isCleared
+                    ? 'border-emerald-300 bg-emerald-400/25 text-emerald-200'
+                    : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                  : hidden
+                    ? 'border-emerald-300/90 bg-gradient-to-br from-emerald-400 to-cyan-400 text-slate-950 shadow-[0_0_14px_rgba(52,211,153,0.3)]'
+                    : num === 1
+                      ? 'border-cyan-300 bg-cyan-400/20 text-cyan-100'
+                      : 'border-slate-700 bg-[#152238] text-slate-100'
+              }`}
+            >
+              {hidden ? (
+                <span className="h-2 w-2 rotate-45 rounded-[1px] bg-slate-950/50" />
+              ) : (
+                <span>{num}</span>
+              )}
+              {isActiveTap && (
+                <MousePointerClick className="absolute -right-1.5 -bottom-1.5 h-4 w-4 text-white drop-shadow" />
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
 const DemoForGame: React.FC<{ gameId: GameId; lang: Language }> = ({ gameId, lang }) => {
   switch (gameId) {
     case 'pattern-matrix':
@@ -492,6 +574,8 @@ const DemoForGame: React.FC<{ gameId: GameId; lang: Language }> = ({ gameId, lan
       return <LogicDeductorDemo lang={lang} />;
     case 'odd-one-out':
       return <OddOneOutDemo lang={lang} />;
+    case 'chimp-grid':
+      return <ChimpGridDemo lang={lang} />;
   }
 };
 

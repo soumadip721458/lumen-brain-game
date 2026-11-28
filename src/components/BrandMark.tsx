@@ -175,5 +175,27 @@ export const GameGlyph: React.FC<{ gameId: GameId; className?: string }> = ({
           <path d="M29 29L31.5 34L34 29" stroke="#FB7185" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       );
+    case 'chimp-grid':
+      return (
+        <svg viewBox="0 0 44 44" fill="none" className={className} aria-hidden="true">
+          <rect x="4" y="4" width="16" height="16" rx="4" fill="#10B981" fillOpacity="0.2" stroke="#34D399" strokeWidth="1.6" />
+          <text
+            x="12"
+            y="16"
+            textAnchor="middle"
+            fill="#A7F3D0"
+            fontFamily="JetBrains Mono, monospace"
+            fontWeight="700"
+            fontSize="11.5"
+          >
+            1
+          </text>
+          <rect x="24" y="4" width="16" height="16" rx="4" fill="#34D399" fillOpacity="0.88" />
+          <rect x="30.2" y="10.2" width="3.6" height="3.6" rx="0.8" transform="rotate(45 32 12)" fill="#052E16" fillOpacity="0.55" />
+          <rect x="4" y="24" width="16" height="16" rx="4" fill="#1E293B" stroke="#334155" strokeWidth="1.2" />
+          <rect x="24" y="24" width="16" height="16" rx="4" fill="#22D3EE" fillOpacity="0.82" />
+          <rect x="30.2" y="30.2" width="3.6" height="3.6" rx="0.8" transform="rotate(45 32 32)" fill="#083344" fillOpacity="0.55" />
+        </svg>
+      );
   }
 };
