@@ -25,6 +25,7 @@ import { GameGlyph, LumenHeroLockup } from './BrandMark';
 import { LanguageToggle } from './LanguageToggle';
 import { LegalModalPage } from './LegalModal';
 import { PlayerAvatar } from './PlayerAvatar';
+import { PWAInstallHeaderButton } from './PWAInstallHeaderButton';
 
 interface HomeDashboardProps {
   stats: Record<GameId, GameStats>;
@@ -160,6 +161,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           <LumenHeroLockup />
 
           <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
+            <PWAInstallHeaderButton />
+
             <LanguageToggle />
 
             <button

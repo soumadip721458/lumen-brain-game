@@ -27,6 +27,14 @@ function detectIOS(): boolean {
   return isAppleMobile || isIPadOS;
 }
 
+function detectMobile(): boolean {
+  if (typeof window === 'undefined') return false;
+  const ua = window.navigator.userAgent.toLowerCase();
+  const mobileUA = /android|iphone|ipad|ipod|mobile|opera mini|iemobile/i.test(ua);
+  const narrowScreen = window.matchMedia('(max-width: 767px)').matches;
+  return mobileUA || narrowScreen;
+}
+
 export function usePWAInstall() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -34,25 +42,36 @@ export function usePWAInstall() {
   });
   const [isInstalled, setIsInstalled] = useState<boolean>(() => detectStandalone());
   const [isIOS, setIsIOS] = useState<boolean>(() => detectIOS());
+  const [isMobile, setIsMobile] = useState<boolean>(() => detectMobile());
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
     setIsInstalled(detectStandalone());
     setIsIOS(detectIOS());
+    setIsMobile(detectMobile());
 
     // Pick up any prompt captured before React hydrated
-    const earlyPrompt = (window as WindowWithInstallPrompt).__lumenDeferredInstallPrompt;
-    if (earlyPrompt) {
-      setDeferredPrompt(earlyPrompt);
-    }
+    const syncEarlyPrompt = () => {
+      const earlyPrompt = (window as WindowWithInstallPrompt).__lumenDeferredInstallPrompt;
+      if (earlyPrompt) {
+        setDeferredPrompt(earlyPrompt);
+      }
+    };
+    syncEarlyPrompt();
 
-    const mediaQuery = window.matchMedia('(display-mode: standalone)');
+    const standaloneQuery = window.matchMedia('(display-mode: standalone)');
+    const mobileQuery = window.matchMedia('(max-width: 767px)');
+
     const handleDisplayModeChange = (e: MediaQueryListEvent) => {
       if (e.matches) {
         setIsInstalled(true);
         setDeferredPrompt(null);
       }
+    };
+
+    const handleMobileQueryChange = () => {
+      setIsMobile(detectMobile());
     };
 
     const handleBeforeInstallPrompt = (e: Event) => {
@@ -69,21 +88,27 @@ export function usePWAInstall() {
     };
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    window.addEventListener('lumen-pwa-prompt-ready', syncEarlyPrompt);
     window.addEventListener('appinstalled', handleAppInstalled);
-    mediaQuery.addEventListener?.('change', handleDisplayModeChange);
+    standaloneQuery.addEventListener?.('change', handleDisplayModeChange);
+    mobileQuery.addEventListener?.('change', handleMobileQueryChange);
 
     return () => {
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+      window.removeEventListener('lumen-pwa-prompt-ready', syncEarlyPrompt);
       window.removeEventListener('appinstalled', handleAppInstalled);
-      mediaQuery.removeEventListener?.('change', handleDisplayModeChange);
+      standaloneQuery.removeEventListener?.('change', handleDisplayModeChange);
+      mobileQuery.removeEventListener?.('change', handleMobileQueryChange);
     };
   }, []);
 
   const install = useCallback(async (): Promise<boolean> => {
-    if (!deferredPrompt) return false;
+    const promptToUse =
+      deferredPrompt ?? (window as WindowWithInstallPrompt).__lumenDeferredInstallPrompt ?? null;
+    if (!promptToUse) return false;
     try {
-      await deferredPrompt.prompt();
-      const { outcome } = await deferredPrompt.userChoice;
+      await promptToUse.prompt();
+      const { outcome } = await promptToUse.userChoice;
       (window as WindowWithInstallPrompt).__lumenDeferredInstallPrompt = null;
       setDeferredPrompt(null);
       if (outcome === 'accepted') {
@@ -100,6 +125,7 @@ export function usePWAInstall() {
     isInstallable: Boolean(deferredPrompt),
     isInstalled,
     isIOS,
+    isMobile,
     install,
   };
 }

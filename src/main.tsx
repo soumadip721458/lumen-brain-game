@@ -8,6 +8,7 @@ if (typeof window !== 'undefined') {
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     (window as unknown as { __lumenDeferredInstallPrompt?: Event }).__lumenDeferredInstallPrompt = e;
+    window.dispatchEvent(new Event('lumen-pwa-prompt-ready'));
   });
 }
 

@@ -5,14 +5,16 @@
  * while leaving third-party ad networks completely untouched.
  */
 const CACHE_PREFIX = 'lumen-runtime-';
-const CACHE_NAME = `${CACHE_PREFIX}v2`;
+const CACHE_NAME = `${CACHE_PREFIX}v3`;
 
 const PRECACHE_ASSETS = [
   '/',
+  '/index.html',
   '/manifest.json',
   '/icon.svg',
   '/pwa-192x192.png',
   '/pwa-512x512.png',
+  '/pwa-maskable-512x512.png',
   '/apple-touch-icon.png',
 ];
 
