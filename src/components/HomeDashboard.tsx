@@ -10,22 +10,36 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
-import { AccentTone, DailyRecord, GAME_LIST, GameId, GameStats } from '../types/game';
+import {
+  AccentTone,
+  DailyRecord,
+  GAME_LIST,
+  GameId,
+  GameStats,
+  PlayerProfileState,
+} from '../types/game';
 import { CognitiveRank } from '../utils/analytics';
 import { getLocalizedGame, getLocalizedRankTitle } from '../utils/i18n';
+import { PlayerLevelInfo } from '../utils/profile';
 import { GameGlyph, LumenHeroLockup } from './BrandMark';
 import { LanguageToggle } from './LanguageToggle';
 import { LegalModalPage } from './LegalModal';
+import { PlayerAvatar } from './PlayerAvatar';
 
 interface HomeDashboardProps {
   stats: Record<GameId, GameStats>;
   todayRecord: DailyRecord;
   brainIndex: number;
   rankTitle: CognitiveRank['title'];
+  playerName: string;
+  playerProfile: PlayerProfileState;
+  playerLevelInfo: PlayerLevelInfo;
   muted: boolean;
   onToggleMute: () => void;
   onStartGame: (gameId: GameId) => void;
+  onOpenMindBattle: () => void;
   onOpenChallenge: () => void;
+  onOpenProfileModal: () => void;
   onOpenProfile: () => void;
   onOpenHelp: (gameId: GameId) => void;
   onOpenLegal: (page: LegalModalPage) => void;
@@ -83,10 +97,15 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   todayRecord,
   brainIndex,
   rankTitle,
+  playerName,
+  playerProfile,
+  playerLevelInfo,
   muted,
   onToggleMute,
   onStartGame,
+  onOpenMindBattle,
   onOpenChallenge,
+  onOpenProfileModal,
   onOpenProfile,
   onOpenHelp,
   onOpenLegal,
@@ -125,6 +144,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         )}
         <div className="absolute inset-0 bg-gradient-to-r from-[#080C14] via-[#080C14]/82 to-[#080C14]/45" />
         <div className="absolute inset-0 bg-gradient-to-t from-[#080C14] via-transparent to-[#080C14]/35" />
+        <div
+          className="absolute inset-0 transition-opacity duration-300"
+          style={{
+            background:
+              'radial-gradient(circle at 18% 12%, var(--lumen-theme-glow), transparent 46%)',
+          }}
+        />
       </div>
 
       {/* Main Centered Shell (extra bottom padding clears the fixed 60px AdBannerSlot) */}
@@ -139,16 +165,41 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             <button
               type="button"
               onClick={onOpenProfile}
-              className="flex h-11 items-center gap-2 rounded-xl border border-slate-800/90 bg-[#0E1524]/90 px-3.5 text-xs font-semibold text-slate-200 transition-colors duration-150 hover:border-cyan-400/50 hover:text-cyan-200 whitespace-nowrap shrink-0"
+              aria-label={isBn ? 'বিশ্লেষণ দেখুন' : 'View Brain Analytics'}
+              title={isBn ? 'সম্পূর্ণ ব্রেইন বিশ্লেষণ' : 'Brain Analytics'}
+              className="hidden h-11 items-center gap-2 rounded-xl border border-slate-800/90 bg-[#0E1524]/90 px-3 text-xs font-semibold text-slate-300 transition-colors duration-150 hover:border-cyan-400/50 hover:text-cyan-200 whitespace-nowrap shrink-0 md:flex"
             >
               <BarChart3 className="h-4 w-4 text-cyan-300" />
-              <span>{isBn ? 'প্রোফাইল ও বিশ্লেষণ' : 'Profile & Analytics'}</span>
-              <span className="hidden text-slate-600 md:inline" aria-hidden="true">
-                ·
+              <span className="font-mono-tabular">
+                {localizedRank} · {brainIndex}
               </span>
-              <span className="font-mono-tabular hidden text-cyan-300 md:inline">
-                {localizedRank} {brainIndex}
-              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenProfileModal}
+              aria-label={isBn ? 'প্লেয়ার প্রোফাইল খুলুন' : 'Open Player Profile'}
+              className="flex h-11 items-center gap-2.5 rounded-xl border border-cyan-400/40 bg-[#0E1524]/95 pr-3 pl-1.5 text-left transition-colors duration-150 hover:border-cyan-400/75 hover:bg-[#131E33] whitespace-nowrap shrink-0"
+            >
+              <PlayerAvatar
+                avatarId={playerProfile.avatarId}
+                photoUrl={playerProfile.photoUrl}
+                frameId={playerProfile.equippedFrameId}
+                name={playerName}
+                provider={playerProfile.provider}
+                size="xs"
+                showProviderBadge
+              />
+              <div className="min-w-0 leading-tight">
+                <div className="max-w-[110px] truncate text-xs font-bold text-slate-100 sm:max-w-[140px]">
+                  {playerName}
+                </div>
+                <div className="font-mono-tabular text-[10px] font-semibold text-cyan-300">
+                  {isBn
+                    ? `লেভেল ${playerLevelInfo.level} · ${playerLevelInfo.rankLabelBn}`
+                    : `Lv ${playerLevelInfo.level} · ${playerLevelInfo.rankLabelEn}`}
+                </div>
+              </div>
             </button>
 
             <button
@@ -248,7 +299,45 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           </div>
         </section>
 
-        {/* 7 Mini-Games Dashboard Grid */}
+        {/* Prominent 1v1 Battle Arena Card */}
+        <section className="mb-6">
+          <div className="group relative overflow-hidden rounded-2xl border border-cyan-400/35 bg-gradient-to-r from-[#0F1B30] via-[#0E1524] to-[#161326] p-5 transition-all duration-150 hover:border-cyan-400/65 sm:p-6">
+            <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
+              <div className="flex items-start gap-4">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-cyan-400/45 bg-cyan-400/15 text-cyan-300 shadow-[0_0_24px_rgba(34,211,238,0.2)]">
+                  <Swords className="h-6 w-6" />
+                </div>
+                <div>
+                  <p className="text-xs font-semibold text-amber-300">
+                    {isBn
+                      ? 'রিয়েল-টাইম ৫-রাউন্ড হেড-টু-হেড'
+                      : 'Real-Time 5-Round Head-to-Head'}
+                  </p>
+                  <h2 className="font-display mt-0.5 text-xl font-extrabold tracking-tight text-slate-50 sm:text-2xl">
+                    {isBn ? '১ বনাম ১ মাইন্ড ব্যাটেল অ্যারেনা' : '1v1 Battle Arena'}
+                  </h2>
+                  <p className="mt-1 text-sm text-slate-300/90">
+                    {isBn
+                      ? 'কুইক অনলাইন ম্যাচ · ৪-সংখ্যার বন্ধু রুম কোড · কম্পিউটার AI (সহজ / মাঝারি / কঠিন)'
+                      : 'Quick Online Match · 4-Digit Friend Room Code · vs Computer AI (Easy / Medium / Hard)'}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={onOpenMindBattle}
+                className="flex min-h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-amber-400 px-5 py-3 text-sm font-bold text-slate-950 transition-transform duration-150 hover:bg-amber-300 active:scale-[0.98] whitespace-nowrap"
+              >
+                <Swords className="h-4 w-4" />
+                <span>{isBn ? '১ বনাম ১ খেলুন' : 'Enter 1v1 Arena'}</span>
+                <ArrowUpRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* Mini-Games Dashboard Grid */}
         <main className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 lg:gap-5">
           {GAME_LIST.map((game) => {
             const gameStats = stats[game.id];

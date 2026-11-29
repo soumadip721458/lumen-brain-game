@@ -14,6 +14,7 @@ export type GameId =
 export type GamePhase =
   | 'HOME'
   | 'PROFILE'
+  | 'MIND_BATTLE'
   | 'CHALLENGE_INTRO'
   | 'PASS_PLAY_HANDOFF'
   | 'PLAYING'
@@ -84,6 +85,41 @@ export interface DailyRecord {
   brainScore: number; // 0 - 1000
 }
 
+export type SocialAuthProvider = 'guest' | 'google' | 'facebook';
+export type CosmeticThemeId =
+  | 'classic-cyan'
+  | 'cyber-emerald'
+  | 'crimson-matrix'
+  | 'royal-void';
+export type AvatarFrameId =
+  | 'default'
+  | 'glowing-gold'
+  | 'animated-plasma'
+  | 'grandmaster-crown';
+
+export interface PlayerProfileState {
+  guestId: string;
+  avatarId: string;
+  photoUrl: string | null;
+  selectedTitleId: string;
+  equippedThemeId: CosmeticThemeId;
+  equippedFrameId: AvatarFrameId;
+  hardcoreSuddenDeath: boolean;
+  lastCelebratedLevel: number;
+  provider: SocialAuthProvider;
+  socialEmail?: string;
+  linkedAt?: string;
+  xp: number;
+}
+
+export interface BattleRecordStats {
+  wins: number;
+  losses: number;
+  draws: number;
+  currentWinStreak: number;
+  bestWinStreak: number;
+}
+
 export interface StorageState {
   schemaVersion: number;
   version: number;
@@ -91,6 +127,8 @@ export interface StorageState {
   language: Language;
   playerName: string;
   autoAdvance: boolean;
+  profile: PlayerProfileState;
+  battleRecord: BattleRecordStats;
   stats: Record<GameId, GameStats>;
   dailyHistory: Record<string, DailyRecord>;
   dailyTasks: Record<string, string[]>;

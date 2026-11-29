@@ -12,8 +12,12 @@ import { GameArena } from './components/GameArena';
 import { HomeDashboard } from './components/HomeDashboard';
 import { HowToPlayModal } from './components/HowToPlayModal';
 import { LegalModal, LegalModalPage } from './components/LegalModal';
+import { LevelUpRewardModal } from './components/LevelUpRewardModal';
+import { MindBattleFlow, MindBattleStage } from './components/MindBattleFlow';
 import { OfflineOverlay } from './components/OfflineOverlay';
+import { PlayerProfileModal, ProfileModalTab } from './components/PlayerProfileModal';
 import { ProfileAnalyticsView } from './components/ProfileAnalyticsView';
+import { PWAInstallBanner } from './components/PWAInstallBanner';
 import { SummaryModal } from './components/SummaryModal';
 import { LanguageProvider } from './context/LanguageContext';
 import {
@@ -22,12 +26,23 @@ import {
   GameId,
   GamePhase,
   Language,
+  PlayerProfileState,
   RoundComparison,
   RoundMetrics,
   SessionMode,
   StorageState,
 } from './types/game';
 import { computeCognitiveAnalytics } from './utils/analytics';
+import { parseBattleRoomFromQuery } from './utils/battleEngine';
+import {
+  PlayerLevelInfo,
+  UnlockableRewardItem,
+  computePlayerLevelInfo,
+  getEffectivePlayerXp,
+  getNewlyUnlockedRewards,
+  getResolvedDisplayName,
+  getResolvedPlayerTitle,
+} from './utils/profile';
 import {
   BattleResultReplyPayload,
   ChallengePayload,
@@ -39,6 +54,7 @@ import { soundEngine } from './utils/sound';
 import {
   getTodayRecord,
   loadPlayerData,
+  recordBattleOutcome,
   recordRoundOutcome,
   saveStorageState,
 } from './utils/storage';
@@ -84,21 +100,29 @@ export default function App() {
     return loaded;
   });
 
-  const initialResultReply = useMemo<BattleResultReplyPayload | null>(() => {
+  const initialBattleRoom = useMemo<string | null>(() => {
     if (typeof window === 'undefined') return null;
-    return parseResultReplyFromQuery(window.location.search);
+    return parseBattleRoomFromQuery(window.location.search);
   }, []);
 
+  const initialResultReply = useMemo<BattleResultReplyPayload | null>(() => {
+    if (typeof window === 'undefined' || initialBattleRoom) return null;
+    return parseResultReplyFromQuery(window.location.search);
+  }, [initialBattleRoom]);
+
   const initialChallenge = useMemo<ChallengePayload | null>(() => {
-    if (typeof window === 'undefined' || initialResultReply) return null;
+    if (typeof window === 'undefined' || initialBattleRoom || initialResultReply) return null;
     return parseChallengeFromQuery(window.location.search);
-  }, [initialResultReply]);
+  }, [initialBattleRoom, initialResultReply]);
 
   const [phase, setPhase] = useState<GamePhase>(() => {
+    if (initialBattleRoom) return 'MIND_BATTLE';
     if (initialResultReply) return 'BATTLE_SUMMARY';
     if (initialChallenge) return 'CHALLENGE_INTRO';
     return 'HOME';
   });
+  const [mindBattleRoomCode, setMindBattleRoomCode] = useState<string | null>(initialBattleRoom);
+  const [mindBattleStage, setMindBattleStage] = useState<MindBattleStage>('lobby');
   const [activeGameId, setActiveGameId] = useState<GameId>(
     () => initialResultReply?.gameId ?? initialChallenge?.gameId ?? 'pattern-matrix'
   );
@@ -127,6 +151,13 @@ export default function App() {
   );
   const [challengeModalOpen, setChallengeModalOpen] = useState<boolean>(false);
   const [challengeModalRound, setChallengeModalRound] = useState<RoundMetrics | null>(null);
+  const [profileModalOpen, setProfileModalOpen] = useState<boolean>(false);
+  const [profileModalInitialTab, setProfileModalInitialTab] =
+    useState<ProfileModalTab>('overview');
+  const [levelUpCelebration, setLevelUpCelebration] = useState<{
+    levelInfo: PlayerLevelInfo;
+    unlockedRewards: UnlockableRewardItem[];
+  } | null>(null);
   const [helpGameId, setHelpGameId] = useState<GameId | null>(null);
   const [legalPage, setLegalPage] = useState<LegalModalPage | null>(null);
   const [reviveUsed, setReviveUsed] = useState<boolean>(false);
@@ -168,15 +199,90 @@ export default function App() {
 
   const todayRecord = useMemo(() => getTodayRecord(storage), [storage]);
   const analytics = useMemo(() => computeCognitiveAnalytics(storage), [storage]);
+  const resolvedPlayerName = useMemo(() => getResolvedDisplayName(storage), [storage]);
+  const playerLevelInfo = useMemo(
+    () => computePlayerLevelInfo(getEffectivePlayerXp(storage)),
+    [storage]
+  );
+  const resolvedBattleTitle = useMemo(
+    () => getResolvedPlayerTitle(storage.profile.selectedTitleId, playerLevelInfo, storage.language),
+    [storage.profile.selectedTitleId, playerLevelInfo, storage.language]
+  );
 
   const handleSavePlayerName = useCallback((name: string) => {
     const trimmed = name.trim().slice(0, 24);
     setStorage((prev) => {
-      if (prev.playerName === trimmed) return prev;
-      const next = { ...prev, playerName: trimmed };
+      const nextName = trimmed || prev.profile.guestId;
+      if (prev.playerName === nextName) return prev;
+      const next = { ...prev, playerName: nextName };
       saveStorageState(next);
       return next;
     });
+  }, []);
+
+  const handleUpdatePlayerProfile = useCallback(
+    (nextName: string, nextProfile: PlayerProfileState) => {
+      const cleanName = nextName.trim().slice(0, 24) || nextProfile.guestId;
+      setStorage((prev) => {
+        const next: StorageState = {
+          ...prev,
+          playerName: cleanName,
+          profile: nextProfile,
+        };
+        saveStorageState(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleRecordBattleResult = useCallback(
+    (outcome: 'win' | 'loss' | 'draw', xpEarned: number) => {
+      setStorage((prev) => {
+        const prevLevel = computePlayerLevelInfo(getEffectivePlayerXp(prev)).level;
+        const nextRaw = recordBattleOutcome(prev, outcome, xpEarned);
+        const nextLevelInfo = computePlayerLevelInfo(getEffectivePlayerXp(nextRaw));
+        if (nextLevelInfo.level > prevLevel) {
+          const unlockedRewards = getNewlyUnlockedRewards(prevLevel, nextLevelInfo.level);
+          const withCelebrated: StorageState = {
+            ...nextRaw,
+            profile: {
+              ...nextRaw.profile,
+              lastCelebratedLevel: nextLevelInfo.level,
+            },
+          };
+          saveStorageState(withCelebrated);
+          setLevelUpCelebration({ levelInfo: nextLevelInfo, unlockedRewards });
+          return withCelebrated;
+        }
+        return nextRaw;
+      });
+    },
+    []
+  );
+
+  const handleEquipCelebratedRewards = useCallback((rewards: UnlockableRewardItem[]) => {
+    setStorage((prev) => {
+      const nextProfile: PlayerProfileState = { ...prev.profile };
+      for (const item of rewards) {
+        if (item.kind === 'theme' && item.themeId) {
+          nextProfile.equippedThemeId = item.themeId;
+        } else if (item.kind === 'frame' && item.frameId) {
+          nextProfile.equippedFrameId = item.frameId;
+          if (item.titleId) nextProfile.selectedTitleId = item.titleId;
+        } else if (item.kind === 'title' && item.titleId) {
+          nextProfile.selectedTitleId = item.titleId;
+        } else if (item.kind === 'avatars' && item.avatarIds?.[0]) {
+          nextProfile.avatarId = item.avatarIds[0];
+        } else if (item.kind === 'toggle') {
+          nextProfile.hardcoreSuddenDeath = true;
+        }
+      }
+      const nextState: StorageState = { ...prev, profile: nextProfile };
+      saveStorageState(nextState);
+      return nextState;
+    });
+    setLevelUpCelebration(null);
   }, []);
 
   const handleRestoreProgress = useCallback((restoredState: StorageState) => {
@@ -214,8 +320,10 @@ export default function App() {
   useEffect(() => {
     if (typeof document !== 'undefined') {
       document.documentElement.lang = storage.language;
+      document.documentElement.dataset.lumenTheme =
+        storage.profile.equippedThemeId || 'classic-cyan';
     }
-  }, [storage.language]);
+  }, [storage.language, storage.profile.equippedThemeId]);
 
   const handleToggleAutoAdvance = useCallback(() => {
     setStorage((prev) => {
@@ -414,6 +522,8 @@ export default function App() {
     clearUrlChallengeQuery();
     setChallengeModalOpen(false);
     setChallengeModalRound(null);
+    setMindBattleRoomCode(null);
+    setMindBattleStage('lobby');
     setActiveStartLevel(1);
     setSessionMode({ type: 'SOLO' });
     setPhase('HOME');
@@ -457,8 +567,25 @@ export default function App() {
         return;
       }
 
-      const { nextState, comparison } = recordRoundOutcome(storage, metrics);
-      setStorage(nextState);
+      const prevLevel = computePlayerLevelInfo(getEffectivePlayerXp(storage)).level;
+      const { nextState: rawNextState, comparison } = recordRoundOutcome(storage, metrics);
+      const nextLevelInfo = computePlayerLevelInfo(getEffectivePlayerXp(rawNextState));
+
+      let finalNextState = rawNextState;
+      if (nextLevelInfo.level > prevLevel) {
+        const unlockedRewards = getNewlyUnlockedRewards(prevLevel, nextLevelInfo.level);
+        finalNextState = {
+          ...rawNextState,
+          profile: {
+            ...rawNextState.profile,
+            lastCelebratedLevel: nextLevelInfo.level,
+          },
+        };
+        saveStorageState(finalNextState);
+        setLevelUpCelebration({ levelInfo: nextLevelInfo, unlockedRewards });
+      }
+
+      setStorage(finalNextState);
       setLastComparison(comparison);
 
       if (sessionMode.type === 'VS_LINK') {
@@ -519,14 +646,19 @@ export default function App() {
           setHelpGameId(null);
           return;
         }
+        if (profileModalOpen) {
+          e.preventDefault();
+          setProfileModalOpen(false);
+          return;
+        }
         if (challengeModalOpen) {
           e.preventDefault();
           setChallengeModalOpen(false);
           return;
         }
-        if (phase === 'PROFILE') {
+        if (phase === 'PROFILE' || (phase === 'MIND_BATTLE' && mindBattleStage === 'lobby')) {
           e.preventDefault();
-          setPhase('HOME');
+          handleExitToDashboard();
           return;
         }
         if (phase === 'PLAYING') {
@@ -542,6 +674,7 @@ export default function App() {
       const isButtonFocused = target && target.tagName === 'BUTTON';
       if (
         phase === 'HOME' &&
+        !profileModalOpen &&
         !challengeModalOpen &&
         !helpGameId &&
         !legalPage &&
@@ -557,7 +690,19 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [phase, isOffline, challengeModalOpen, helpGameId, legalPage, todayRecord, handleToggleMute, handleStartSoloGame]);
+  }, [
+    phase,
+    mindBattleStage,
+    isOffline,
+    profileModalOpen,
+    challengeModalOpen,
+    helpGameId,
+    legalPage,
+    todayRecord,
+    handleToggleMute,
+    handleStartSoloGame,
+    handleExitToDashboard,
+  ]);
 
   const activePlayerLabel = useMemo(() => {
     if (sessionMode.type === 'PASS_PLAY') {
@@ -597,13 +742,27 @@ export default function App() {
           todayRecord={todayRecord}
           brainIndex={analytics.brainIndex}
           rankTitle={analytics.rank.title}
+          playerName={resolvedPlayerName}
+          playerProfile={storage.profile}
+          playerLevelInfo={playerLevelInfo}
           muted={storage.muted}
           onToggleMute={handleToggleMute}
           onStartGame={(id) => handleStartSoloGame(id, 1)}
+          onOpenMindBattle={() => {
+            soundEngine.playTap();
+            setMindBattleRoomCode(null);
+            setMindBattleStage('lobby');
+            setPhase('MIND_BATTLE');
+          }}
           onOpenChallenge={() => {
             soundEngine.playTap();
             setChallengeModalRound(null);
             setChallengeModalOpen(true);
+          }}
+          onOpenProfileModal={() => {
+            soundEngine.playTap();
+            setProfileModalInitialTab('overview');
+            setProfileModalOpen(true);
           }}
           onOpenProfile={() => {
             soundEngine.playTap();
@@ -620,12 +779,32 @@ export default function App() {
         />
       )}
 
+      {phase === 'MIND_BATTLE' && (
+        <MindBattleFlow
+          playerName={resolvedPlayerName}
+          playerAvatarId={storage.profile.avatarId}
+          playerPhotoUrl={storage.profile.photoUrl}
+          rankLabel={resolvedBattleTitle.label}
+          muted={storage.muted}
+          initialRoomCode={mindBattleRoomCode}
+          onSavePlayerName={handleSavePlayerName}
+          onRecordBattleResult={handleRecordBattleResult}
+          onToggleMute={handleToggleMute}
+          onStageChange={setMindBattleStage}
+          onExitHome={handleExitToDashboard}
+        />
+      )}
+
       {phase === 'PROFILE' && (
         <ProfileAnalyticsView
           storage={storage}
           muted={storage.muted}
           onToggleMute={handleToggleMute}
           onSavePlayerName={handleSavePlayerName}
+          onOpenProfileModal={() => {
+            soundEngine.playTap();
+            setProfileModalOpen(true);
+          }}
           onRestoreProgress={handleRestoreProgress}
           onStartGame={(id) => handleStartSoloGame(id, 1)}
           onBack={handleExitToDashboard}
@@ -692,6 +871,11 @@ export default function App() {
           muted={storage.muted}
           activePlayerLabel={activePlayerLabel}
           vsTarget={vsTarget}
+          hardcoreMode={
+            sessionMode.type === 'SOLO' &&
+            playerLevelInfo.level >= 5 &&
+            storage.profile.hardcoreSuddenDeath
+          }
           onToggleMute={handleToggleMute}
           onPause={() => setPhase('PAUSED')}
           onResume={() => setPhase('PLAYING')}
@@ -741,6 +925,33 @@ export default function App() {
         />
       )}
 
+      {profileModalOpen && (
+        <PlayerProfileModal
+          storage={storage}
+          initialTab={profileModalInitialTab}
+          onUpdateProfile={handleUpdatePlayerProfile}
+          onOpenFullAnalytics={() => {
+            setProfileModalOpen(false);
+            setPhase('PROFILE');
+          }}
+          onClose={() => setProfileModalOpen(false)}
+        />
+      )}
+
+      {levelUpCelebration && (
+        <LevelUpRewardModal
+          levelInfo={levelUpCelebration.levelInfo}
+          unlockedRewards={levelUpCelebration.unlockedRewards}
+          onEquipRewards={handleEquipCelebratedRewards}
+          onOpenRewardsTab={() => {
+            setLevelUpCelebration(null);
+            setProfileModalInitialTab('rewards');
+            setProfileModalOpen(true);
+          }}
+          onClose={() => setLevelUpCelebration(null)}
+        />
+      )}
+
       {challengeModalOpen && (
         <ChallengeModal
           defaultPlayerName={storage.playerName || 'Player 1'}
@@ -776,10 +987,13 @@ export default function App() {
         />
       )}
 
+      {phase === 'HOME' && <PWAInstallBanner />}
+
       {(phase === 'HOME' ||
         phase === 'PROFILE' ||
         phase === 'SUMMARY' ||
-        phase === 'BATTLE_SUMMARY') && <AdBannerSlot />}
+        phase === 'BATTLE_SUMMARY' ||
+        (phase === 'MIND_BATTLE' && mindBattleStage !== 'playing')) && <AdBannerSlot />}
 
       {isOffline && <OfflineOverlay onRetry={handleRetryConnection} />}
     </div>

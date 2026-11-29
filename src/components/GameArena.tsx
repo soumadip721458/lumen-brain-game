@@ -32,6 +32,7 @@ interface GameArenaProps {
   muted: boolean;
   activePlayerLabel?: string;
   vsTarget?: { opponentName: string; targetScore: number } | null;
+  hardcoreMode?: boolean;
   onToggleMute: () => void;
   onPause: () => void;
   onResume: () => void;
@@ -65,6 +66,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
   muted,
   activePlayerLabel,
   vsTarget,
+  hardcoreMode = false,
   onToggleMute,
   onPause,
   onResume,
@@ -194,7 +196,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
     if (action.correct) {
       const nextStreak = prev.streak + 1;
       const nextMultiplier = getMultiplierForStreak(nextStreak);
-      const earned = Math.round(action.basePoints * nextMultiplier);
+      const hardcoreBonus = hardcoreMode ? 1.25 : 1.0;
+      const earned = Math.round(action.basePoints * nextMultiplier * hardcoreBonus);
       const nextLevel = Math.max(1, prev.level + (action.levelDelta ?? 0));
       const leveledUp = nextLevel > prev.level;
 
@@ -240,7 +243,11 @@ export const GameArena: React.FC<GameArenaProps> = ({
       }
 
       popupTone = 'negative';
-      popupText = action.popupLabel ?? (lang === 'bn' ? 'ভুল' : 'Miss');
+      popupText = hardcoreMode
+        ? lang === 'bn'
+          ? 'সাডেন-ডেথ!'
+          : 'Sudden Death!'
+        : action.popupLabel ?? (lang === 'bn' ? 'ভুল' : 'Miss');
     }
 
     liveRef.current = next;
@@ -252,7 +259,13 @@ export const GameArena: React.FC<GameArenaProps> = ({
       text: popupText,
       tone: popupTone,
     });
-  }, [lang]);
+
+    if (!action.correct && hardcoreMode) {
+      window.setTimeout(() => {
+        finalizeRound();
+      }, 320);
+    }
+  }, [lang, hardcoreMode, finalizeRound]);
 
   const renderActiveMiniGame = () => {
     const sharedProps = {

@@ -1,14 +1,28 @@
 import {
+  AvatarFrameId,
+  BattleRecordStats,
+  CosmeticThemeId,
   DailyDomainEntry,
   DailyRecord,
   GAME_LIST,
   GameId,
   GameStats,
   Language,
+  PlayerProfileState,
   RoundComparison,
   RoundMetrics,
+  SocialAuthProvider,
   StorageState,
 } from '../types/game';
+import {
+  AVATAR_FRAMES,
+  COSMETIC_THEMES,
+  GAMING_AVATARS,
+  PLAYER_TITLES,
+  createDefaultProfile,
+  createEmptyBattleRecord,
+  generateGuestTag,
+} from './profile';
 
 /**
  * Stable localStorage key — NEVER rename or call localStorage.clear() across updates
@@ -31,6 +45,8 @@ const KNOWN_TOP_LEVEL_KEYS = new Set([
   'language',
   'playerName',
   'autoAdvance',
+  'profile',
+  'battleRecord',
   'stats',
   'bestScores',
   'maxLevels',
@@ -129,13 +145,16 @@ export function getLocalDateKey(date = new Date()): string {
 }
 
 export function createDefaultPlayerData(): StorageState {
+  const defaultProfile = createDefaultProfile();
   return {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     version: LEGACY_STORAGE_VERSION,
     muted: false,
     language: 'en',
-    playerName: '',
+    playerName: defaultProfile.guestId,
     autoAdvance: false,
+    profile: defaultProfile,
+    battleRecord: createEmptyBattleRecord(),
     stats: {
       'pattern-matrix': createEmptyStats(),
       'stroop-reflex': createEmptyStats(),
@@ -150,6 +169,74 @@ export function createDefaultPlayerData(): StorageState {
     dailyHistory: {},
     dailyTasks: {},
     recentRounds: [],
+  };
+}
+
+const VALID_AVATAR_IDS = new Set(GAMING_AVATARS.map((a) => a.id));
+const VALID_TITLE_IDS = new Set(PLAYER_TITLES.map((t) => t.id));
+const VALID_THEME_IDS = new Set<string>(COSMETIC_THEMES.map((t) => t.id));
+const VALID_FRAME_IDS = new Set<string>(AVATAR_FRAMES.map((f) => f.id));
+
+function sanitizePlayerProfile(raw: unknown): PlayerProfileState {
+  const fallback = createDefaultProfile();
+  if (!isPlainObject(raw)) return fallback;
+
+  const provider: SocialAuthProvider =
+    raw.provider === 'google' || raw.provider === 'facebook' ? raw.provider : 'guest';
+  const guestId =
+    typeof raw.guestId === 'string' && raw.guestId.trim().length >= 3
+      ? raw.guestId.trim().slice(0, 24)
+      : generateGuestTag();
+  const avatarId =
+    typeof raw.avatarId === 'string' && VALID_AVATAR_IDS.has(raw.avatarId)
+      ? raw.avatarId
+      : fallback.avatarId;
+  const selectedTitleId =
+    typeof raw.selectedTitleId === 'string' && VALID_TITLE_IDS.has(raw.selectedTitleId)
+      ? raw.selectedTitleId
+      : 'auto';
+  const equippedThemeId: CosmeticThemeId =
+    typeof raw.equippedThemeId === 'string' && VALID_THEME_IDS.has(raw.equippedThemeId)
+      ? (raw.equippedThemeId as CosmeticThemeId)
+      : 'classic-cyan';
+  const equippedFrameId: AvatarFrameId =
+    typeof raw.equippedFrameId === 'string' && VALID_FRAME_IDS.has(raw.equippedFrameId)
+      ? (raw.equippedFrameId as AvatarFrameId)
+      : 'default';
+  const photoUrl =
+    typeof raw.photoUrl === 'string' &&
+    (raw.photoUrl.startsWith('https://') || raw.photoUrl.startsWith('http://'))
+      ? raw.photoUrl.slice(0, 500)
+      : null;
+
+  return {
+    guestId,
+    avatarId,
+    photoUrl,
+    selectedTitleId,
+    equippedThemeId,
+    equippedFrameId,
+    hardcoreSuddenDeath: Boolean(raw.hardcoreSuddenDeath),
+    lastCelebratedLevel: toPositiveInt(raw.lastCelebratedLevel, 1),
+    provider,
+    socialEmail:
+      typeof raw.socialEmail === 'string' && raw.socialEmail.trim().length > 0
+        ? raw.socialEmail.trim().slice(0, 80)
+        : undefined,
+    linkedAt: typeof raw.linkedAt === 'string' ? raw.linkedAt.slice(0, 40) : undefined,
+    xp: toNonNegativeInt(raw.xp, 0),
+  };
+}
+
+function sanitizeBattleRecord(raw: unknown): BattleRecordStats {
+  const base = createEmptyBattleRecord();
+  if (!isPlainObject(raw)) return base;
+  return {
+    wins: toNonNegativeInt(raw.wins, 0),
+    losses: toNonNegativeInt(raw.losses, 0),
+    draws: toNonNegativeInt(raw.draws, 0),
+    currentWinStreak: toNonNegativeInt(raw.currentWinStreak, 0),
+    bestWinStreak: toNonNegativeInt(raw.bestWinStreak, 0),
   };
 }
 
@@ -369,13 +456,20 @@ export function migratePlayerData(raw: unknown): StorageState {
       ? Math.max(CURRENT_SCHEMA_VERSION, Math.round(raw.schemaVersion))
       : CURRENT_SCHEMA_VERSION;
 
+  const profile = sanitizePlayerProfile(raw.profile);
+  const battleRecord = sanitizeBattleRecord(raw.battleRecord);
+  const rawName = typeof raw.playerName === 'string' ? raw.playerName.trim().slice(0, 24) : '';
+  const resolvedPlayerName = rawName || profile.guestId;
+
   const migrated: StorageState = {
     schemaVersion: savedSchemaVersion,
     version: LEGACY_STORAGE_VERSION,
     muted: Boolean(raw.muted),
     language,
-    playerName: typeof raw.playerName === 'string' ? raw.playerName.trim().slice(0, 24) : '',
+    playerName: resolvedPlayerName,
     autoAdvance: Boolean(raw.autoAdvance),
+    profile,
+    battleRecord,
     stats: mergedStats,
     dailyHistory,
     dailyTasks,
@@ -401,7 +495,11 @@ export function loadPlayerData(): StorageState {
   if (typeof window === 'undefined') return createDefaultPlayerData();
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createDefaultPlayerData();
+    if (!raw) {
+      const fresh = createDefaultPlayerData();
+      saveStorageState(fresh);
+      return fresh;
+    }
     const parsed: unknown = JSON.parse(raw);
     return migratePlayerData(parsed);
   } catch {
@@ -444,6 +542,8 @@ export function saveStorageState(state: StorageState): void {
       language: state.language,
       playerName: state.playerName,
       autoAdvance: state.autoAdvance,
+      profile: state.profile,
+      battleRecord: state.battleRecord,
       stats: mergedStatsForDisk,
       dailyHistory: trimmedHistory,
       dailyTasks: trimmedTasks,
@@ -709,9 +809,19 @@ export function recordRoundOutcome(
     ? existingDailyTasks
     : [...existingDailyTasks, metrics.gameId];
 
+  const earnedRoundXp = Math.max(
+    35,
+    Math.round(35 + metrics.score / 45 + metrics.maxStreak * 3)
+  );
+  const currentXp = currentState.profile?.xp ?? 0;
+
   const nextState: StorageState = {
     ...currentState,
     schemaVersion: Math.max(CURRENT_SCHEMA_VERSION, currentState.schemaVersion ?? CURRENT_SCHEMA_VERSION),
+    profile: {
+      ...currentState.profile,
+      xp: currentXp + earnedRoundXp,
+    },
     stats: {
       ...currentState.stats,
       [metrics.gameId]: updatedGameStats,
@@ -744,4 +854,35 @@ export function recordRoundOutcome(
       dailyDomainScore: roundDomainPoints,
     },
   };
+}
+
+/**
+ * Records a completed 1v1 Mind Battle outcome (Win / Loss / Draw) and awards battle XP.
+ */
+export function recordBattleOutcome(
+  currentState: StorageState,
+  outcome: 'win' | 'loss' | 'draw',
+  xpEarned: number
+): StorageState {
+  const prev = currentState.battleRecord ?? createEmptyBattleRecord();
+  const nextCurrentWinStreak = outcome === 'win' ? prev.currentWinStreak + 1 : 0;
+  const nextRecord: BattleRecordStats = {
+    wins: prev.wins + (outcome === 'win' ? 1 : 0),
+    losses: prev.losses + (outcome === 'loss' ? 1 : 0),
+    draws: prev.draws + (outcome === 'draw' ? 1 : 0),
+    currentWinStreak: nextCurrentWinStreak,
+    bestWinStreak: Math.max(prev.bestWinStreak, nextCurrentWinStreak),
+  };
+
+  const nextState: StorageState = {
+    ...currentState,
+    profile: {
+      ...currentState.profile,
+      xp: (currentState.profile?.xp ?? 0) + Math.max(0, Math.round(xpEarned)),
+    },
+    battleRecord: nextRecord,
+  };
+
+  saveStorageState(nextState);
+  return nextState;
 }

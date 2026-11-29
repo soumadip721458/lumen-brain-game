@@ -3,6 +3,14 @@ import { Analytics } from '@vercel/analytics/react';
 import App from './App.tsx';
 import './index.css';
 
+// Capture beforeinstallprompt as early as possible so React components never miss it
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    (window as unknown as { __lumenDeferredInstallPrompt?: Event }).__lumenDeferredInstallPrompt = e;
+  });
+}
+
 createRoot(document.getElementById('root')!).render(
   <>
     <App />
@@ -10,7 +18,7 @@ createRoot(document.getElementById('root')!).render(
   </>
 );
 
-// Register Network-First Service Worker so returning players always get the latest deployment
+// Register Network-First PWA Service Worker so returning players always get the latest deployment
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     const hadController = Boolean(navigator.serviceWorker.controller);
@@ -23,7 +31,7 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
     });
 
     navigator.serviceWorker
-      .register('/sw.js', { updateViaCache: 'none' })
+      .register('/sw.js', { scope: '/', updateViaCache: 'none' })
       .then((registration) => {
         // Proactively check for fresh updates when a returning user focuses the app
         document.addEventListener('visibilitychange', () => {

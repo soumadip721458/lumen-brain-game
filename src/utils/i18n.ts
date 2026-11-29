@@ -234,7 +234,7 @@ export function getLocalizedGame(gameId: GameId, lang: Language): LocalizedGameC
 
 const RANK_TITLES_BN: Record<CognitiveRank['title'], string> = {
   Novice: 'নবিশ',
-  Sharp: 'তীক্ষ্ণ',
+  Thinker: 'চিন্তাবিদ',
   Tactician: 'কৌশলী',
   Mastermind: 'মাস্টারমাইন্ড',
   Grandmaster: 'গ্র্যান্ডমাস্টার',

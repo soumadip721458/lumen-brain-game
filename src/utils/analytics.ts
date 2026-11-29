@@ -23,7 +23,7 @@ export interface DomainProgress {
 
 export type CognitiveRankTitle =
   | 'Novice'
-  | 'Sharp'
+  | 'Thinker'
   | 'Tactician'
   | 'Mastermind'
   | 'Grandmaster';
@@ -132,7 +132,7 @@ const RANK_TIERS: Array<{
   accentTextClass: string;
 }> = [
   { title: 'Novice', minIndex: 0, accentHex: '#94A3B8', accentTextClass: 'text-slate-300' },
-  { title: 'Sharp', minIndex: 200, accentHex: '#22D3EE', accentTextClass: 'text-cyan-300' },
+  { title: 'Thinker', minIndex: 200, accentHex: '#22D3EE', accentTextClass: 'text-cyan-300' },
   { title: 'Tactician', minIndex: 450, accentHex: '#34D399', accentTextClass: 'text-emerald-300' },
   { title: 'Mastermind', minIndex: 700, accentHex: '#FBBF24', accentTextClass: 'text-amber-300' },
   { title: 'Grandmaster', minIndex: 950, accentHex: '#A78BFA', accentTextClass: 'text-violet-300' },

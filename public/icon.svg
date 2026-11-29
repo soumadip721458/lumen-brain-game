@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="lumenBgGlow" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0.45" />
+    </linearGradient>
+    <linearGradient id="lumenCore" x1="20" y1="20" x2="44" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22D3EE" />
+      <stop offset="100%" stop-color="#10B981" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="#080C14" />
+  <rect x="3" y="3" width="58" height="58" rx="13" stroke="url(#lumenBgGlow)" stroke-width="2" />
+  <path d="M32 12L52 32L32 52L12 32L32 12Z" stroke="#22D3EE" stroke-width="3.2" stroke-linejoin="round" />
+  <path d="M32 20L44 32L32 44L20 32L32 20Z" fill="url(#lumenCore)" />
+  <path d="M32 25L34.2 29.8L39 32L34.2 34.2L32 39L29.8 34.2L25 32L29.8 29.8L32 25Z" fill="#F8FAFC" fill-opacity="0.85" />
+</svg>

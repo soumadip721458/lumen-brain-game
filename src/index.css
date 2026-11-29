@@ -112,11 +112,46 @@
   animation: lumen-enter 200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@keyframes lumen-plasma-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-lumen-plasma {
+  animation: lumen-plasma-spin 3.2s linear infinite;
+}
+
+:root,
+:root[data-lumen-theme="classic-cyan"] {
+  --lumen-theme-accent: #22d3ee;
+  --lumen-theme-glow: rgba(34, 211, 238, 0.14);
+}
+
+:root[data-lumen-theme="cyber-emerald"] {
+  --lumen-theme-accent: #10b981;
+  --lumen-theme-glow: rgba(16, 185, 129, 0.17);
+}
+
+:root[data-lumen-theme="crimson-matrix"] {
+  --lumen-theme-accent: #f43f5e;
+  --lumen-theme-glow: rgba(244, 63, 94, 0.18);
+}
+
+:root[data-lumen-theme="royal-void"] {
+  --lumen-theme-accent: #a855f7;
+  --lumen-theme-glow: rgba(168, 85, 247, 0.2);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-lumen-shake,
   .animate-lumen-pop,
   .animate-lumen-float,
-  .animate-lumen-enter {
+  .animate-lumen-enter,
+  .animate-lumen-plasma {
     animation: none !important;
   }
 

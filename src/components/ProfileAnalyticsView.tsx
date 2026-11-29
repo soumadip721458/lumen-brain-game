@@ -29,12 +29,14 @@ import {
 import { SaveBackupSummary, exportSaveCode, importSaveCode } from '../utils/storage';
 import { GameGlyph } from './BrandMark';
 import { LanguageToggle } from './LanguageToggle';
+import { PlayerAvatar } from './PlayerAvatar';
 
 interface ProfileAnalyticsViewProps {
   storage: StorageState;
   muted: boolean;
   onToggleMute: () => void;
   onSavePlayerName: (name: string) => void;
+  onOpenProfileModal: () => void;
   onRestoreProgress: (restoredState: StorageState) => void;
   onStartGame: (gameId: GameId) => void;
   onBack: () => void;
@@ -419,6 +421,7 @@ export const ProfileAnalyticsView: React.FC<ProfileAnalyticsViewProps> = ({
   muted,
   onToggleMute,
   onSavePlayerName,
+  onOpenProfileModal,
   onRestoreProgress,
   onStartGame,
   onBack,
@@ -583,51 +586,77 @@ export const ProfileAnalyticsView: React.FC<ProfileAnalyticsViewProps> = ({
 
         {/* Profile Identity Row */}
         <div className="mt-7 flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <p className="text-xs font-medium text-cyan-300">
-              {isBn ? 'প্রোফাইল ও বিশ্লেষণ' : 'User Profile & Brain Analytics'}
-            </p>
-            {editingName ? (
-              <div className="mt-1.5 flex items-center gap-2">
-                <input
-                  type="text"
-                  maxLength={24}
-                  value={nameDraft}
-                  onChange={(e) => setNameDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') commitName();
-                    if (e.key === 'Escape') setEditingName(false);
-                  }}
-                  autoFocus
-                  className="rounded-xl border border-cyan-400/60 bg-[#0E1524] px-3.5 py-2 text-lg font-bold text-slate-50 focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={commitName}
-                  aria-label={isBn ? 'নাম সংরক্ষণ করুন' : 'Save name'}
-                  className="flex h-11 w-11 items-center justify-center rounded-xl bg-cyan-400 text-slate-950 hover:bg-cyan-300"
-                >
-                  <Check className="h-4 w-4" />
-                </button>
-              </div>
-            ) : (
-              <div className="mt-1 flex items-center gap-2.5">
-                <h1 className="font-display text-2xl font-bold tracking-tight text-slate-50 sm:text-3xl">
-                  {storage.playerName || defaultDisplayName}
-                </h1>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNameDraft(storage.playerName || defaultDisplayName);
-                    setEditingName(true);
-                  }}
-                  aria-label={isBn ? 'নাম পরিবর্তন করুন' : 'Edit display name'}
-                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-800 bg-[#0E1524] text-slate-400 transition-colors hover:border-slate-700 hover:text-slate-100"
-                >
-                  <Edit3 className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            )}
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={onOpenProfileModal}
+              aria-label={isBn ? 'অ্যাভাটার ও প্রোফাইল কাস্টমাইজ করুন' : 'Customize Avatar & Profile'}
+              className="rounded-2xl transition-transform hover:scale-[1.03] active:scale-[0.98]"
+            >
+              <PlayerAvatar
+                avatarId={storage.profile.avatarId}
+                photoUrl={storage.profile.photoUrl}
+                frameId={storage.profile.equippedFrameId}
+                name={storage.playerName || defaultDisplayName}
+                provider={storage.profile.provider}
+                size="lg"
+                showProviderBadge
+              />
+            </button>
+
+            <div>
+              <p className="text-xs font-medium text-cyan-300">
+                {isBn ? 'প্রোফাইল ও বিশ্লেষণ' : 'User Profile & Brain Analytics'}
+              </p>
+              {editingName ? (
+                <div className="mt-1.5 flex items-center gap-2">
+                  <input
+                    type="text"
+                    maxLength={24}
+                    value={nameDraft}
+                    onChange={(e) => setNameDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') commitName();
+                      if (e.key === 'Escape') setEditingName(false);
+                    }}
+                    autoFocus
+                    className="rounded-xl border border-cyan-400/60 bg-[#0E1524] px-3.5 py-2 text-lg font-bold text-slate-50 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={commitName}
+                    aria-label={isBn ? 'নাম সংরক্ষণ করুন' : 'Save name'}
+                    className="flex h-11 w-11 items-center justify-center rounded-xl bg-cyan-400 text-slate-950 hover:bg-cyan-300"
+                  >
+                    <Check className="h-4 w-4" />
+                  </button>
+                </div>
+              ) : (
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <h1 className="font-display text-2xl font-bold tracking-tight text-slate-50 sm:text-3xl">
+                    {storage.playerName || defaultDisplayName}
+                  </h1>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNameDraft(storage.playerName || defaultDisplayName);
+                      setEditingName(true);
+                    }}
+                    aria-label={isBn ? 'নাম পরিবর্তন করুন' : 'Edit display name'}
+                    className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-800 bg-[#0E1524] text-slate-400 transition-colors hover:border-slate-700 hover:text-slate-100"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onOpenProfileModal}
+                    className="flex h-9 items-center rounded-lg border border-cyan-400/40 bg-cyan-400/10 px-3 text-xs font-semibold text-cyan-200 transition-colors hover:bg-cyan-400/20 whitespace-nowrap"
+                  >
+                    {isBn ? 'অ্যাভাটার ও লগইন' : 'Avatar & Social'}
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
