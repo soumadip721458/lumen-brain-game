@@ -56,6 +56,7 @@ import {
   getCategoryCoverageStats,
   getExamSubjectDef,
   getExamTargetDef,
+  getQuestionSignature,
   markExamQuestionsSeen,
 } from '../utils/examBank';
 import { generateSeedCode } from '../utils/rng';
@@ -642,11 +643,11 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
   }, [destroyPeer]);
 
   const handleStartSoloExam = useCallback(
-    (overrideSeed?: string) => {
+    (challengeSeed?: string) => {
       soundEngine.playTap();
       destroyPeer();
-      const seedToUse = overrideSeed ?? activeChallenge?.seed ?? generateSeedCode();
-      const isSeededChallenge = Boolean(overrideSeed || activeChallenge);
+      const isSeededChallenge = Boolean(challengeSeed);
+      const seedToUse = challengeSeed ?? generateSeedCode(8);
       const paper = generateExamPaper({
         examId: selectedExam,
         subjectId: selectedSubject,
@@ -673,7 +674,6 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
       setStage('playing');
     },
     [
-      activeChallenge,
       destroyPeer,
       examLevelInfo.level,
       selectedExam,
@@ -734,12 +734,12 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
       if (completedRef.current) return;
       completedRef.current = true;
 
-      // Mark answered curated questions as seen for zero-repetition progression
-      const answeredQuestionIds = finalAnswers
-        .filter((a) => a.selectedIndex !== null)
-        .map((a) => questions[a.questionIndex]?.id)
-        .filter((id): id is string => Boolean(id));
-      markExamQuestionsSeen(answeredQuestionIds);
+      // Mark all served/attempted questions (both curated IDs and procedural hashes) as seen
+      const seenSignatures = finalAnswers
+        .map((a) => questions[a.questionIndex])
+        .filter((q): q is ExamQuestion => Boolean(q))
+        .map((q) => getQuestionSignature(q));
+      markExamQuestionsSeen(seenSignatures);
       setCoverageTick((t) => t + 1);
 
       if (activeRunKind !== 'solo') {
@@ -894,8 +894,9 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
       const updatedAnswers = [...answers, nextRecord];
       setAnswers(updatedAnswers);
 
-      // Immediately save answered static question to zero-repetition history
-      markExamQuestionsSeen([activeQuestion.id]);
+      // Immediately save unique question hash/signature to zero-repetition history
+      markExamQuestionsSeen([getQuestionSignature(activeQuestion)]);
+      setCoverageTick((t) => t + 1);
 
       if (activeRunKind === 'battle-p2p' && p2pConnected) {
         const liveB = computeBattleMetrics(updatedAnswers, questions.length);
@@ -963,6 +964,8 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
       speedBonus: 0,
     };
     const nextAnswers = [...answers, skippedRecord];
+    markExamQuestionsSeen([getQuestionSignature(activeQuestion)]);
+    setCoverageTick((t) => t + 1);
     setStreak(0);
 
     if (currentIndex + 1 >= questions.length) {
@@ -2590,7 +2593,7 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
                 type="button"
                 onClick={() => {
                   setActiveChallenge(null);
-                  handleStartSoloExam(generateSeedCode());
+                  handleStartSoloExam();
                 }}
                 className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-cyan-400 px-5 py-2.5 text-xs font-bold text-slate-950 hover:bg-cyan-300 whitespace-nowrap"
               >
