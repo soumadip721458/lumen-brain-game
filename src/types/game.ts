@@ -15,6 +15,7 @@ export type GamePhase =
   | 'HOME'
   | 'PROFILE'
   | 'MIND_BATTLE'
+  | 'EXAM_ARENA'
   | 'CHALLENGE_INTRO'
   | 'PASS_PLAY_HANDOFF'
   | 'PLAYING'
@@ -120,6 +121,16 @@ export interface BattleRecordStats {
   bestWinStreak: number;
 }
 
+export interface ExamStats {
+  testsCompleted: number;
+  totalQuestionsAnswered: number;
+  totalCorrect: number;
+  bestScore: number;
+  bestAccuracy: number;
+  bestMockScore: number;
+  lastExamId?: string;
+}
+
 export interface StorageState {
   schemaVersion: number;
   version: number;
@@ -129,6 +140,7 @@ export interface StorageState {
   autoAdvance: boolean;
   profile: PlayerProfileState;
   battleRecord: BattleRecordStats;
+  examStats?: ExamStats;
   stats: Record<GameId, GameStats>;
   dailyHistory: Record<string, DailyRecord>;
   dailyTasks: Record<string, string[]>;

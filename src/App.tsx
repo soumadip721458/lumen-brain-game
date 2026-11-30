@@ -8,6 +8,7 @@ import { AdBannerSlot } from './components/AdBannerSlot';
 import { BattleSummaryModal } from './components/BattleSummaryModal';
 import { ChallengeIntroScreen } from './components/ChallengeIntroScreen';
 import { ChallengeModal } from './components/ChallengeModal';
+import { ExamArenaFlow, ExamArenaStage } from './components/ExamArenaFlow';
 import { GameArena } from './components/GameArena';
 import { HomeDashboard } from './components/HomeDashboard';
 import { HowToPlayModal } from './components/HowToPlayModal';
@@ -35,6 +36,13 @@ import {
 import { computeCognitiveAnalytics } from './utils/analytics';
 import { parseBattleRoomFromQuery } from './utils/battleEngine';
 import {
+  ExamBattleSeedPayload,
+  ExamChallengePayload,
+  parseExamBattleSeedFromQuery,
+  parseExamChallengeFromQuery,
+  parseExamRoomFromQuery,
+} from './utils/examBank';
+import {
   PlayerLevelInfo,
   UnlockableRewardItem,
   computePlayerLevelInfo,
@@ -52,9 +60,11 @@ import {
 } from './utils/rng';
 import { soundEngine } from './utils/sound';
 import {
+  createEmptyExamStats,
   getTodayRecord,
   loadPlayerData,
   recordBattleOutcome,
+  recordExamOutcome,
   recordRoundOutcome,
   saveStorageState,
 } from './utils/storage';
@@ -100,22 +110,49 @@ export default function App() {
     return loaded;
   });
 
-  const initialBattleRoom = useMemo<string | null>(() => {
+  const initialExamRoomCode = useMemo<string | null>(() => {
     if (typeof window === 'undefined') return null;
-    return parseBattleRoomFromQuery(window.location.search);
+    return parseExamRoomFromQuery(window.location.search);
   }, []);
 
+  const initialExamBattleSeed = useMemo<ExamBattleSeedPayload | null>(() => {
+    if (typeof window === 'undefined' || initialExamRoomCode) return null;
+    return parseExamBattleSeedFromQuery(window.location.search);
+  }, [initialExamRoomCode]);
+
+  const initialExamChallenge = useMemo<ExamChallengePayload | null>(() => {
+    if (typeof window === 'undefined' || initialExamRoomCode || initialExamBattleSeed) return null;
+    return parseExamChallengeFromQuery(window.location.search);
+  }, [initialExamRoomCode, initialExamBattleSeed]);
+
+  const hasInitialExamDeepLink = Boolean(
+    initialExamRoomCode || initialExamBattleSeed || initialExamChallenge
+  );
+
+  const initialBattleRoom = useMemo<string | null>(() => {
+    if (typeof window === 'undefined' || hasInitialExamDeepLink) return null;
+    return parseBattleRoomFromQuery(window.location.search);
+  }, [hasInitialExamDeepLink]);
+
   const initialResultReply = useMemo<BattleResultReplyPayload | null>(() => {
-    if (typeof window === 'undefined' || initialBattleRoom) return null;
+    if (typeof window === 'undefined' || hasInitialExamDeepLink || initialBattleRoom) return null;
     return parseResultReplyFromQuery(window.location.search);
-  }, [initialBattleRoom]);
+  }, [hasInitialExamDeepLink, initialBattleRoom]);
 
   const initialChallenge = useMemo<ChallengePayload | null>(() => {
-    if (typeof window === 'undefined' || initialBattleRoom || initialResultReply) return null;
+    if (
+      typeof window === 'undefined' ||
+      hasInitialExamDeepLink ||
+      initialBattleRoom ||
+      initialResultReply
+    ) {
+      return null;
+    }
     return parseChallengeFromQuery(window.location.search);
-  }, [initialBattleRoom, initialResultReply]);
+  }, [hasInitialExamDeepLink, initialBattleRoom, initialResultReply]);
 
   const [phase, setPhase] = useState<GamePhase>(() => {
+    if (hasInitialExamDeepLink) return 'EXAM_ARENA';
     if (initialBattleRoom) return 'MIND_BATTLE';
     if (initialResultReply) return 'BATTLE_SUMMARY';
     if (initialChallenge) return 'CHALLENGE_INTRO';
@@ -123,6 +160,14 @@ export default function App() {
   });
   const [mindBattleRoomCode, setMindBattleRoomCode] = useState<string | null>(initialBattleRoom);
   const [mindBattleStage, setMindBattleStage] = useState<MindBattleStage>('lobby');
+  const [examChallenge, setExamChallenge] = useState<ExamChallengePayload | null>(
+    initialExamChallenge
+  );
+  const [examRoomCode, setExamRoomCode] = useState<string | null>(initialExamRoomCode);
+  const [examBattleSeed, setExamBattleSeed] = useState<ExamBattleSeedPayload | null>(
+    initialExamBattleSeed
+  );
+  const [examArenaStage, setExamArenaStage] = useState<ExamArenaStage>('lobby');
   const [activeGameId, setActiveGameId] = useState<GameId>(
     () => initialResultReply?.gameId ?? initialChallenge?.gameId ?? 'pattern-matrix'
   );
@@ -241,6 +286,39 @@ export default function App() {
       setStorage((prev) => {
         const prevLevel = computePlayerLevelInfo(getEffectivePlayerXp(prev)).level;
         const nextRaw = recordBattleOutcome(prev, outcome, xpEarned);
+        const nextLevelInfo = computePlayerLevelInfo(getEffectivePlayerXp(nextRaw));
+        if (nextLevelInfo.level > prevLevel) {
+          const unlockedRewards = getNewlyUnlockedRewards(prevLevel, nextLevelInfo.level);
+          const withCelebrated: StorageState = {
+            ...nextRaw,
+            profile: {
+              ...nextRaw.profile,
+              lastCelebratedLevel: nextLevelInfo.level,
+            },
+          };
+          saveStorageState(withCelebrated);
+          setLevelUpCelebration({ levelInfo: nextLevelInfo, unlockedRewards });
+          return withCelebrated;
+        }
+        return nextRaw;
+      });
+    },
+    []
+  );
+
+  const handleRecordExamResult = useCallback(
+    (result: {
+      score: number;
+      correctCount: number;
+      answeredCount: number;
+      accuracy: number;
+      xpEarned: number;
+      examId: string;
+      isFullMock: boolean;
+    }) => {
+      setStorage((prev) => {
+        const prevLevel = computePlayerLevelInfo(getEffectivePlayerXp(prev)).level;
+        const nextRaw = recordExamOutcome(prev, result);
         const nextLevelInfo = computePlayerLevelInfo(getEffectivePlayerXp(nextRaw));
         if (nextLevelInfo.level > prevLevel) {
           const unlockedRewards = getNewlyUnlockedRewards(prevLevel, nextLevelInfo.level);
@@ -524,6 +602,10 @@ export default function App() {
     setChallengeModalRound(null);
     setMindBattleRoomCode(null);
     setMindBattleStage('lobby');
+    setExamChallenge(null);
+    setExamRoomCode(null);
+    setExamBattleSeed(null);
+    setExamArenaStage('lobby');
     setActiveStartLevel(1);
     setSessionMode({ type: 'SOLO' });
     setPhase('HOME');
@@ -656,7 +738,11 @@ export default function App() {
           setChallengeModalOpen(false);
           return;
         }
-        if (phase === 'PROFILE' || (phase === 'MIND_BATTLE' && mindBattleStage === 'lobby')) {
+        if (
+          phase === 'PROFILE' ||
+          (phase === 'MIND_BATTLE' && mindBattleStage === 'lobby') ||
+          (phase === 'EXAM_ARENA' && examArenaStage === 'lobby')
+        ) {
           e.preventDefault();
           handleExitToDashboard();
           return;
@@ -693,6 +779,7 @@ export default function App() {
   }, [
     phase,
     mindBattleStage,
+    examArenaStage,
     isOffline,
     profileModalOpen,
     challengeModalOpen,
@@ -745,6 +832,7 @@ export default function App() {
           playerName={resolvedPlayerName}
           playerProfile={storage.profile}
           playerLevelInfo={playerLevelInfo}
+          examStats={storage.examStats ?? createEmptyExamStats()}
           muted={storage.muted}
           onToggleMute={handleToggleMute}
           onStartGame={(id) => handleStartSoloGame(id, 1)}
@@ -753,6 +841,14 @@ export default function App() {
             setMindBattleRoomCode(null);
             setMindBattleStage('lobby');
             setPhase('MIND_BATTLE');
+          }}
+          onOpenExamArena={() => {
+            soundEngine.playTap();
+            setExamChallenge(null);
+            setExamRoomCode(null);
+            setExamBattleSeed(null);
+            setExamArenaStage('lobby');
+            setPhase('EXAM_ARENA');
           }}
           onOpenChallenge={() => {
             soundEngine.playTap();
@@ -776,6 +872,21 @@ export default function App() {
             soundEngine.playTap();
             setLegalPage(page);
           }}
+        />
+      )}
+
+      {phase === 'EXAM_ARENA' && (
+        <ExamArenaFlow
+          playerName={resolvedPlayerName}
+          examStats={storage.examStats ?? createEmptyExamStats()}
+          muted={storage.muted}
+          initialChallenge={examChallenge}
+          initialRoomCode={examRoomCode}
+          initialBattleSeed={examBattleSeed}
+          onToggleMute={handleToggleMute}
+          onStageChange={setExamArenaStage}
+          onCompleteExam={handleRecordExamResult}
+          onExitHome={handleExitToDashboard}
         />
       )}
 
@@ -993,7 +1104,8 @@ export default function App() {
         phase === 'PROFILE' ||
         phase === 'SUMMARY' ||
         phase === 'BATTLE_SUMMARY' ||
-        (phase === 'MIND_BATTLE' && mindBattleStage !== 'playing')) && <AdBannerSlot />}
+        (phase === 'MIND_BATTLE' && mindBattleStage !== 'playing') ||
+        (phase === 'EXAM_ARENA' && examArenaStage !== 'playing')) && <AdBannerSlot />}
 
       {isOffline && <OfflineOverlay onRetry={handleRetryConnection} />}
     </div>

@@ -4,6 +4,7 @@ import {
   CosmeticThemeId,
   DailyDomainEntry,
   DailyRecord,
+  ExamStats,
   GAME_LIST,
   GameId,
   GameStats,
@@ -47,6 +48,7 @@ const KNOWN_TOP_LEVEL_KEYS = new Set([
   'autoAdvance',
   'profile',
   'battleRecord',
+  'examStats',
   'stats',
   'bestScores',
   'maxLevels',
@@ -155,6 +157,7 @@ export function createDefaultPlayerData(): StorageState {
     autoAdvance: false,
     profile: defaultProfile,
     battleRecord: createEmptyBattleRecord(),
+    examStats: createEmptyExamStats(),
     stats: {
       'pattern-matrix': createEmptyStats(),
       'stroop-reflex': createEmptyStats(),
@@ -237,6 +240,39 @@ function sanitizeBattleRecord(raw: unknown): BattleRecordStats {
     draws: toNonNegativeInt(raw.draws, 0),
     currentWinStreak: toNonNegativeInt(raw.currentWinStreak, 0),
     bestWinStreak: toNonNegativeInt(raw.bestWinStreak, 0),
+  };
+}
+
+export function createEmptyExamStats(): ExamStats {
+  return {
+    testsCompleted: 0,
+    totalQuestionsAnswered: 0,
+    totalCorrect: 0,
+    bestScore: 0,
+    bestAccuracy: 0,
+    bestMockScore: 0,
+  };
+}
+
+function toSafeDecimal(value: unknown, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.round(value * 100) / 100;
+}
+
+function sanitizeExamStats(raw: unknown): ExamStats {
+  const base = createEmptyExamStats();
+  if (!isPlainObject(raw)) return base;
+  return {
+    testsCompleted: toNonNegativeInt(raw.testsCompleted, 0),
+    totalQuestionsAnswered: toNonNegativeInt(raw.totalQuestionsAnswered, 0),
+    totalCorrect: toNonNegativeInt(raw.totalCorrect, 0),
+    bestScore: Math.max(0, toSafeDecimal(raw.bestScore, 0)),
+    bestAccuracy: Math.min(100, toNonNegativeInt(raw.bestAccuracy, 0)),
+    bestMockScore: Math.max(0, toSafeDecimal(raw.bestMockScore, 0)),
+    lastExamId:
+      typeof raw.lastExamId === 'string' && raw.lastExamId.trim().length > 0
+        ? raw.lastExamId.trim().slice(0, 32)
+        : undefined,
   };
 }
 
@@ -458,6 +494,7 @@ export function migratePlayerData(raw: unknown): StorageState {
 
   const profile = sanitizePlayerProfile(raw.profile);
   const battleRecord = sanitizeBattleRecord(raw.battleRecord);
+  const examStats = sanitizeExamStats(raw.examStats);
   const rawName = typeof raw.playerName === 'string' ? raw.playerName.trim().slice(0, 24) : '';
   const resolvedPlayerName = rawName || profile.guestId;
 
@@ -470,6 +507,7 @@ export function migratePlayerData(raw: unknown): StorageState {
     autoAdvance: Boolean(raw.autoAdvance),
     profile,
     battleRecord,
+    examStats,
     stats: mergedStats,
     dailyHistory,
     dailyTasks,
@@ -544,6 +582,7 @@ export function saveStorageState(state: StorageState): void {
       autoAdvance: state.autoAdvance,
       profile: state.profile,
       battleRecord: state.battleRecord,
+      examStats: state.examStats ?? createEmptyExamStats(),
       stats: mergedStatsForDisk,
       dailyHistory: trimmedHistory,
       dailyTasks: trimmedTasks,
@@ -881,6 +920,51 @@ export function recordBattleOutcome(
       xp: (currentState.profile?.xp ?? 0) + Math.max(0, Math.round(xpEarned)),
     },
     battleRecord: nextRecord,
+  };
+
+  saveStorageState(nextState);
+  return nextState;
+}
+
+/**
+ * Records a completed Competitive Exam Arena test, updates exam accuracy & best score,
+ * and awards XP directly into the Player Profile.
+ */
+export function recordExamOutcome(
+  currentState: StorageState,
+  result: {
+    score: number;
+    correctCount: number;
+    answeredCount: number;
+    accuracy: number;
+    xpEarned: number;
+    examId: string;
+    isFullMock: boolean;
+  }
+): StorageState {
+  const prev = currentState.examStats ?? createEmptyExamStats();
+  const safeScore = Math.max(0, Math.round(result.score * 100) / 100);
+  const safeAccuracy = Math.max(0, Math.min(100, Math.round(result.accuracy)));
+
+  const nextExamStats: ExamStats = {
+    testsCompleted: prev.testsCompleted + 1,
+    totalQuestionsAnswered: prev.totalQuestionsAnswered + Math.max(0, Math.round(result.answeredCount)),
+    totalCorrect: prev.totalCorrect + Math.max(0, Math.round(result.correctCount)),
+    bestScore: Math.max(prev.bestScore, safeScore),
+    bestAccuracy: Math.max(prev.bestAccuracy, safeAccuracy),
+    bestMockScore: result.isFullMock
+      ? Math.max(prev.bestMockScore, safeScore)
+      : prev.bestMockScore,
+    lastExamId: result.examId,
+  };
+
+  const nextState: StorageState = {
+    ...currentState,
+    profile: {
+      ...currentState.profile,
+      xp: (currentState.profile?.xp ?? 0) + Math.max(0, Math.round(result.xpEarned)),
+    },
+    examStats: nextExamStats,
   };
 
   saveStorageState(nextState);

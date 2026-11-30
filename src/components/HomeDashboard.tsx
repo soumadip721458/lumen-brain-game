@@ -3,6 +3,7 @@ import {
   ArrowUpRight,
   BarChart3,
   Check,
+  GraduationCap,
   HelpCircle,
   Play,
   Swords,
@@ -13,6 +14,7 @@ import { useLanguage } from '../context/LanguageContext';
 import {
   AccentTone,
   DailyRecord,
+  ExamStats,
   GAME_LIST,
   GameId,
   GameStats,
@@ -35,10 +37,12 @@ interface HomeDashboardProps {
   playerName: string;
   playerProfile: PlayerProfileState;
   playerLevelInfo: PlayerLevelInfo;
+  examStats: ExamStats;
   muted: boolean;
   onToggleMute: () => void;
   onStartGame: (gameId: GameId) => void;
   onOpenMindBattle: () => void;
+  onOpenExamArena: () => void;
   onOpenChallenge: () => void;
   onOpenProfileModal: () => void;
   onOpenProfile: () => void;
@@ -101,10 +105,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   playerName,
   playerProfile,
   playerLevelInfo,
+  examStats,
   muted,
   onToggleMute,
   onStartGame,
   onOpenMindBattle,
+  onOpenExamArena,
   onOpenChallenge,
   onOpenProfileModal,
   onOpenProfile,
@@ -334,6 +340,68 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               >
                 <Swords className="h-4 w-4" />
                 <span>{isBn ? '১ বনাম ১ খেলুন' : 'Enter 1v1 Arena'}</span>
+                <ArrowUpRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* Dedicated Competitive Exam Arena Section (SSC GD, Agniveer GD, KP, WBP) */}
+        <section className="mb-6" aria-labelledby="competitive-exam-arena-title">
+          <div className="group relative overflow-hidden rounded-2xl border border-emerald-400/45 bg-gradient-to-r from-[#0B1F26] via-[#0E1626] to-[#0D1E22] p-5 shadow-[0_0_32px_rgba(16,185,129,0.12)] transition-all duration-150 hover:border-emerald-300/75 hover:shadow-[0_0_38px_rgba(16,185,129,0.2)] sm:p-6">
+            <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
+              <div className="flex items-start gap-4">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-emerald-400/50 bg-emerald-400/15 text-emerald-300 shadow-[0_0_24px_rgba(16,185,129,0.25)]">
+                  <GraduationCap className="h-6 w-6" />
+                </div>
+                <div>
+                  <p className="text-xs font-semibold text-emerald-300">
+                    {isBn
+                      ? 'প্রতিযোগিতামূলক পরীক্ষা · ইংরেজি ও বাংলা মক টেস্ট'
+                      : 'Competitive Exam Arena · English & বাংলা Mock Tests'}
+                  </p>
+                  <h2
+                    id="competitive-exam-arena-title"
+                    className="font-display mt-0.5 text-xl font-extrabold tracking-tight text-slate-50 [text-wrap:balance] sm:text-2xl"
+                  >
+                    {isBn
+                      ? 'প্রতিযোগিতামূলক পরীক্ষার প্রস্তুতি (SSC GD, Agniveer GD, KP, WBP)'
+                      : 'Competitive Exam Prep (SSC GD, Agniveer GD, KP, WBP)'}
+                  </h2>
+                  <p className="mt-1 text-sm text-slate-300/90">
+                    {isBn
+                      ? 'সাধারণ জ্ঞান · গণিত শর্টকাট · রিজনিং · সাধারণ বিজ্ঞান · ১০-প্রশ্নের স্প্রিন্ট ও ২০-প্রশ্নের মক টেস্ট'
+                      : 'GK & Current Affairs · Math Shortcuts · Reasoning · General Science · 10-Q Sprint & 20-Q Mock Test'}
+                  </p>
+                  {examStats.testsCompleted > 0 && (
+                    <p className="mt-2 font-mono-tabular text-xs text-slate-400">
+                      {isBn
+                        ? `সম্পন্ন টেস্ট: ${examStats.testsCompleted} · সঠিকতা: ${
+                            examStats.totalQuestionsAnswered > 0
+                              ? Math.round(
+                                  (examStats.totalCorrect / examStats.totalQuestionsAnswered) * 100
+                                )
+                              : 0
+                          }% · সেরা স্কোর: ${examStats.bestScore}`
+                        : `Tests: ${examStats.testsCompleted} · Accuracy: ${
+                            examStats.totalQuestionsAnswered > 0
+                              ? Math.round(
+                                  (examStats.totalCorrect / examStats.totalQuestionsAnswered) * 100
+                                )
+                              : 0
+                          }% · Best Score: ${examStats.bestScore}`}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={onOpenExamArena}
+                className="flex min-h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-400 px-5 py-3 text-sm font-bold text-slate-950 shadow-[0_0_22px_rgba(16,185,129,0.32)] transition-transform duration-150 hover:bg-emerald-300 active:scale-[0.98] whitespace-nowrap"
+              >
+                <GraduationCap className="h-4 w-4" />
+                <span>{isBn ? 'অনুশীলন শুরু করুন' : 'Start Practice'}</span>
                 <ArrowUpRight className="h-4 w-4" />
               </button>
             </div>
