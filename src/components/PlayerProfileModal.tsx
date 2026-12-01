@@ -3,6 +3,7 @@ import {
   Award,
   BarChart3,
   Check,
+  CheckCircle2,
   Crown,
   Dices,
   Edit3,
@@ -17,10 +18,15 @@ import {
   Swords,
   Trophy,
   UserCheck,
+  Vibrate,
+  VibrateOff,
+  Volume2,
+  VolumeX,
   X,
   Zap,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
+import { useOfflineReady } from '../hooks/usePWAInstall';
 import {
   GAME_LIST,
   PlayerProfileState,
@@ -52,6 +58,10 @@ export type ProfileModalTab = 'overview' | 'rewards' | 'edit' | 'social';
 interface PlayerProfileModalProps {
   storage: StorageState;
   initialTab?: ProfileModalTab;
+  muted: boolean;
+  vibrationEnabled: boolean;
+  onToggleMute: () => void;
+  onToggleVibration: () => void;
   onUpdateProfile: (nextName: string, nextProfile: PlayerProfileState) => void;
   onOpenFullAnalytics: () => void;
   onClose: () => void;
@@ -105,12 +115,17 @@ const FacebookIcon: React.FC = () => (
 export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
   storage,
   initialTab = 'overview',
+  muted,
+  vibrationEnabled,
+  onToggleMute,
+  onToggleVibration,
   onUpdateProfile,
   onOpenFullAnalytics,
   onClose,
 }) => {
   const { lang } = useLanguage();
   const isBn = lang === 'bn';
+  const { isOfflineReady, isOfflineNow } = useOfflineReady();
 
   const displayName = getResolvedDisplayName(storage);
   const effectiveXp = getEffectivePlayerXp(storage);
@@ -549,6 +564,76 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
           {/* TAB 1: OVERVIEW */}
           {tab === 'overview' && (
             <div className="space-y-5">
+              {/* Native App Preferences: Sound, Vibration & Offline Ready Status */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-800/90 bg-[#0E1524] px-3.5 py-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onToggleMute}
+                    className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      !muted
+                        ? 'border-cyan-400/45 bg-cyan-400/12 text-cyan-200'
+                        : 'border-slate-700/80 bg-[#0A101C] text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {muted ? (
+                      <VolumeX className="h-3.5 w-3.5 text-slate-500" />
+                    ) : (
+                      <Volume2 className="h-3.5 w-3.5 text-cyan-300" />
+                    )}
+                    <span>
+                      {muted
+                        ? isBn
+                          ? 'শব্দ বন্ধ'
+                          : 'Sound Off'
+                        : isBn
+                          ? 'শব্দ চালু'
+                          : 'Sound On'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onToggleVibration}
+                    className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      vibrationEnabled
+                        ? 'border-emerald-400/45 bg-emerald-400/12 text-emerald-200'
+                        : 'border-slate-700/80 bg-[#0A101C] text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {vibrationEnabled ? (
+                      <Vibrate className="h-3.5 w-3.5 text-emerald-300" />
+                    ) : (
+                      <VibrateOff className="h-3.5 w-3.5 text-slate-500" />
+                    )}
+                    <span>
+                      {vibrationEnabled
+                        ? isBn
+                          ? 'ভাইব্রেশন চালু'
+                          : 'Vibration On'
+                        : isBn
+                          ? 'ভাইব্রেশন বন্ধ'
+                          : 'Vibration Off'}
+                    </span>
+                  </button>
+                </div>
+
+                {(isOfflineReady || isOfflineNow) && (
+                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/30 bg-emerald-400/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 whitespace-nowrap">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      {isOfflineNow
+                        ? isBn
+                          ? 'অফলাইন মোড চালু'
+                          : 'Playing Offline'
+                        : isBn
+                          ? 'অফলাইন প্রস্তুত'
+                          : 'Offline Ready'}
+                    </span>
+                  </span>
+                )}
+              </div>
+
               {/* Rank Ladder Strip */}
               <div>
                 <div className="flex items-center justify-between text-xs text-slate-400">

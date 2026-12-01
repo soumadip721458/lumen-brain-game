@@ -7,10 +7,13 @@ import {
   HelpCircle,
   Play,
   Swords,
+  Vibrate,
+  VibrateOff,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
+import { usePWAInstall } from '../hooks/usePWAInstall';
 import {
   AccentTone,
   DailyRecord,
@@ -39,7 +42,9 @@ interface HomeDashboardProps {
   playerLevelInfo: PlayerLevelInfo;
   examStats: ExamStats;
   muted: boolean;
+  vibrationEnabled: boolean;
   onToggleMute: () => void;
+  onToggleVibration: () => void;
   onStartGame: (gameId: GameId) => void;
   onOpenMindBattle: () => void;
   onOpenExamArena: () => void;
@@ -107,7 +112,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   playerLevelInfo,
   examStats,
   muted,
+  vibrationEnabled,
   onToggleMute,
+  onToggleVibration,
   onStartGame,
   onOpenMindBattle,
   onOpenExamArena,
@@ -119,6 +126,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 }) => {
   const { lang } = useLanguage();
   const isBn = lang === 'bn';
+  const { isStandaloneApp } = usePWAInstall();
   const [backdropFailed, setBackdropFailed] = useState(false);
 
   const completedTodayCount = GAME_LIST.filter((g) => Boolean(todayRecord.domains[g.id])).length;
@@ -167,7 +175,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           <LumenHeroLockup />
 
           <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
-            <PWAInstallHeaderButton />
+            {!isStandaloneApp && <PWAInstallHeaderButton />}
 
             <LanguageToggle />
 
@@ -211,32 +219,81 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               </div>
             </button>
 
-            <button
-              type="button"
-              onClick={onToggleMute}
-              aria-label={
-                muted
-                  ? isBn
-                    ? 'শব্দ চালু করুন'
-                    : 'Unmute audio'
-                  : isBn
-                    ? 'শব্দ বন্ধ করুন'
-                    : 'Mute audio'
-              }
-              className="flex h-11 items-center gap-2 rounded-xl border border-slate-800/90 bg-[#0E1524]/90 px-3.5 text-xs font-medium text-slate-300 transition-colors duration-150 hover:border-slate-700 hover:text-white whitespace-nowrap shrink-0"
-            >
-              {muted ? (
-                <>
-                  <VolumeX className="h-4 w-4 text-slate-500" />
-                  <span className="hidden sm:inline">{isBn ? 'শব্দ বন্ধ' : 'Sound Off'}</span>
-                </>
-              ) : (
-                <>
-                  <Volume2 className="h-4 w-4 text-cyan-300" />
-                  <span className="hidden sm:inline">{isBn ? 'শব্দ চালু' : 'Sound On'}</span>
-                </>
-              )}
-            </button>
+            <div className="flex h-11 items-center rounded-xl border border-slate-800/90 bg-[#0E1524]/90 p-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={onToggleMute}
+                aria-label={
+                  muted
+                    ? isBn
+                      ? 'শব্দ চালু করুন'
+                      : 'Unmute audio'
+                    : isBn
+                      ? 'শব্দ বন্ধ করুন'
+                      : 'Mute audio'
+                }
+                title={
+                  muted
+                    ? isBn
+                      ? 'শব্দ বন্ধ'
+                      : 'Sound Off'
+                    : isBn
+                      ? 'শব্দ চালু'
+                      : 'Sound On'
+                }
+                className="flex h-full items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-slate-300 transition-colors duration-150 hover:bg-slate-800/70 hover:text-white whitespace-nowrap"
+              >
+                {muted ? (
+                  <>
+                    <VolumeX className="h-4 w-4 text-slate-500" />
+                    <span className="hidden lg:inline">{isBn ? 'শব্দ বন্ধ' : 'Sound Off'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Volume2 className="h-4 w-4 text-cyan-300" />
+                    <span className="hidden lg:inline">{isBn ? 'শব্দ চালু' : 'Sound On'}</span>
+                  </>
+                )}
+              </button>
+
+              <span className="h-5 w-px bg-slate-800" aria-hidden="true" />
+
+              <button
+                type="button"
+                onClick={onToggleVibration}
+                aria-label={
+                  vibrationEnabled
+                    ? isBn
+                      ? 'ভাইব্রেশন বন্ধ করুন'
+                      : 'Disable vibration'
+                    : isBn
+                      ? 'ভাইব্রেশন চালু করুন'
+                      : 'Enable vibration'
+                }
+                title={
+                  vibrationEnabled
+                    ? isBn
+                      ? 'ভাইব্রেশন চালু'
+                      : 'Vibration On'
+                    : isBn
+                      ? 'ভাইব্রেশন বন্ধ'
+                      : 'Vibration Off'
+                }
+                className="flex h-full items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-slate-300 transition-colors duration-150 hover:bg-slate-800/70 hover:text-white whitespace-nowrap"
+              >
+                {vibrationEnabled ? (
+                  <>
+                    <Vibrate className="h-4 w-4 text-emerald-300" />
+                    <span className="hidden xl:inline">{isBn ? 'ভাইব্রেশন' : 'Haptics'}</span>
+                  </>
+                ) : (
+                  <>
+                    <VibrateOff className="h-4 w-4 text-slate-500" />
+                    <span className="hidden xl:inline">{isBn ? 'বন্ধ' : 'Off'}</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
 
@@ -278,11 +335,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               </button>
             </div>
 
-            <p className="mt-3.5 text-xs text-slate-400">
-              {isBn
-                ? 'Enter শুরু · ট্যাপ বা ক্লিক · ১–৬ / Space উত্তর · Esc বিরতি · M মিউট'
-                : 'Enter Start · Tap or Click · Keys 1–6 / Space Answer · Esc Pause · M Mute'}
-            </p>
+            {!isStandaloneApp && (
+              <p className="mt-3.5 hidden text-xs text-slate-400 sm:block">
+                {isBn
+                  ? 'Enter শুরু · ট্যাপ বা ক্লিক · ১–৬ / Space উত্তর · Esc বিরতি · M মিউট'
+                  : 'Enter Start · Tap or Click · Keys 1–6 / Space Answer · Esc Pause · M Mute'}
+              </p>
+            )}
           </div>
 
           {/* Quiet Unboxed Daily Brain Score Strip */}
@@ -501,45 +560,47 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           })}
         </main>
 
-        {/* Subtle Legal & Policy Footer (positioned cleanly above fixed AdBannerSlot) */}
-        <footer className="mt-10 flex flex-col items-center justify-between gap-3 border-t border-slate-800/70 pt-5 text-xs text-slate-500 sm:flex-row">
-          <div className="font-mono-tabular text-slate-500">
-            {isBn ? '© লুমেন · সংস্করণ v1.0' : '© Lumen · v1.0'}
-          </div>
+        {/* Subtle Legal & Policy Footer — hidden in Standalone / TWA / Android App mode */}
+        {!isStandaloneApp && (
+          <footer className="mt-10 flex flex-col items-center justify-between gap-3 border-t border-slate-800/70 pt-5 text-xs text-slate-500 sm:flex-row">
+            <div className="font-mono-tabular text-slate-500">
+              {isBn ? '© লুমেন · সংস্করণ v1.0' : '© Lumen · v1.0'}
+            </div>
 
-          <nav
-            aria-label={isBn ? 'আইনি ও নীতিমালা লিংক' : 'Legal and policy links'}
-            className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2"
-          >
-            <button
-              type="button"
-              onClick={() => onOpenLegal('privacy')}
-              className="py-1 text-slate-400 transition-colors duration-150 hover:text-cyan-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
+            <nav
+              aria-label={isBn ? 'আইনি ও নীতিমালা লিংক' : 'Legal and policy links'}
+              className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2"
             >
-              {isBn ? 'গোপনীয়তা নীতি' : 'Privacy Policy'}
-            </button>
-            <span className="text-slate-700" aria-hidden="true">
-              ·
-            </span>
-            <button
-              type="button"
-              onClick={() => onOpenLegal('terms')}
-              className="py-1 text-slate-400 transition-colors duration-150 hover:text-cyan-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
-            >
-              {isBn ? 'ব্যবহারের শর্তাবলী' : 'Terms of Use'}
-            </button>
-            <span className="text-slate-700" aria-hidden="true">
-              ·
-            </span>
-            <button
-              type="button"
-              onClick={() => onOpenLegal('contact')}
-              className="py-1 text-slate-400 transition-colors duration-150 hover:text-cyan-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
-            >
-              {isBn ? 'যোগাযোগ' : 'Contact / About'}
-            </button>
-          </nav>
-        </footer>
+              <button
+                type="button"
+                onClick={() => onOpenLegal('privacy')}
+                className="py-1 text-slate-400 transition-colors duration-150 hover:text-cyan-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
+              >
+                {isBn ? 'গোপনীয়তা নীতি' : 'Privacy Policy'}
+              </button>
+              <span className="text-slate-700" aria-hidden="true">
+                ·
+              </span>
+              <button
+                type="button"
+                onClick={() => onOpenLegal('terms')}
+                className="py-1 text-slate-400 transition-colors duration-150 hover:text-cyan-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
+              >
+                {isBn ? 'ব্যবহারের শর্তাবলী' : 'Terms of Use'}
+              </button>
+              <span className="text-slate-700" aria-hidden="true">
+                ·
+              </span>
+              <button
+                type="button"
+                onClick={() => onOpenLegal('contact')}
+                className="py-1 text-slate-400 transition-colors duration-150 hover:text-cyan-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
+              >
+                {isBn ? 'যোগাযোগ' : 'Contact / About'}
+              </button>
+            </nav>
+          </footer>
+        )}
       </div>
     </div>
   );

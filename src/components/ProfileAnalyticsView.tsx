@@ -3,16 +3,20 @@ import {
   AlertCircle,
   ArrowLeft,
   Check,
+  CheckCircle2,
   Copy,
   Database,
   Edit3,
   Play,
   RotateCcw,
   TrendingUp,
+  Vibrate,
+  VibrateOff,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
+import { useOfflineReady } from '../hooks/usePWAInstall';
 import { GAME_LIST, GameId, Language, RoundMetrics, StorageState } from '../types/game';
 import {
   CognitiveDomainId,
@@ -34,7 +38,9 @@ import { PlayerAvatar } from './PlayerAvatar';
 interface ProfileAnalyticsViewProps {
   storage: StorageState;
   muted: boolean;
+  vibrationEnabled: boolean;
   onToggleMute: () => void;
+  onToggleVibration: () => void;
   onSavePlayerName: (name: string) => void;
   onOpenProfileModal: () => void;
   onRestoreProgress: (restoredState: StorageState) => void;
@@ -419,7 +425,9 @@ const RecentTrendChart: React.FC<{ rounds: RoundMetrics[]; lang: Language }> = (
 export const ProfileAnalyticsView: React.FC<ProfileAnalyticsViewProps> = ({
   storage,
   muted,
+  vibrationEnabled,
   onToggleMute,
+  onToggleVibration,
   onSavePlayerName,
   onOpenProfileModal,
   onRestoreProgress,
@@ -428,6 +436,7 @@ export const ProfileAnalyticsView: React.FC<ProfileAnalyticsViewProps> = ({
 }) => {
   const { lang } = useLanguage();
   const isBn = lang === 'bn';
+  const { isOfflineReady, isOfflineNow } = useOfflineReady();
   const defaultDisplayName = isBn ? 'খেলোয়াড়' : 'Cognitive Athlete';
 
   const analytics = useMemo(() => computeCognitiveAnalytics(storage), [storage]);
@@ -553,34 +562,71 @@ export const ProfileAnalyticsView: React.FC<ProfileAnalyticsViewProps> = ({
             <span>{isBn ? 'ড্যাশবোর্ড' : 'Dashboard'}</span>
           </button>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            {(isOfflineReady || isOfflineNow) && (
+              <span className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-emerald-400/10 px-3 text-xs font-semibold text-emerald-300 whitespace-nowrap">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {isOfflineNow
+                    ? isBn
+                      ? 'অফলাইন মোড'
+                      : 'Offline Mode'
+                    : isBn
+                      ? 'অফলাইন প্রস্তুত'
+                      : 'Offline Ready'}
+                </span>
+              </span>
+            )}
             <LanguageToggle />
-            <button
-              type="button"
-              onClick={onToggleMute}
-              aria-label={
-                muted
-                  ? isBn
-                    ? 'শব্দ চালু করুন'
-                    : 'Unmute audio'
-                  : isBn
-                    ? 'শব্দ বন্ধ করুন'
-                    : 'Mute audio'
-              }
-              className="flex h-11 items-center gap-2 rounded-xl border border-slate-800 bg-[#0E1524] px-3.5 text-xs font-medium text-slate-300 transition-colors hover:border-slate-700 hover:text-white whitespace-nowrap"
-            >
-              {muted ? (
-                <>
-                  <VolumeX className="h-4 w-4 text-slate-500" />
-                  <span className="hidden sm:inline">{isBn ? 'শব্দ বন্ধ' : 'Sound Off'}</span>
-                </>
-              ) : (
-                <>
-                  <Volume2 className="h-4 w-4 text-cyan-300" />
-                  <span className="hidden sm:inline">{isBn ? 'শব্দ চালু' : 'Sound On'}</span>
-                </>
-              )}
-            </button>
+            <div className="flex h-11 items-center rounded-xl border border-slate-800 bg-[#0E1524] p-0.5">
+              <button
+                type="button"
+                onClick={onToggleMute}
+                aria-label={
+                  muted
+                    ? isBn
+                      ? 'শব্দ চালু করুন'
+                      : 'Unmute audio'
+                    : isBn
+                      ? 'শব্দ বন্ধ করুন'
+                      : 'Mute audio'
+                }
+                className="flex h-full items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-slate-300 transition-colors hover:bg-slate-800/70 hover:text-white whitespace-nowrap"
+              >
+                {muted ? (
+                  <>
+                    <VolumeX className="h-4 w-4 text-slate-500" />
+                    <span className="hidden sm:inline">{isBn ? 'শব্দ বন্ধ' : 'Sound Off'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Volume2 className="h-4 w-4 text-cyan-300" />
+                    <span className="hidden sm:inline">{isBn ? 'শব্দ চালু' : 'Sound On'}</span>
+                  </>
+                )}
+              </button>
+              <span className="h-5 w-px bg-slate-800" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={onToggleVibration}
+                aria-label={
+                  vibrationEnabled
+                    ? isBn
+                      ? 'ভাইব্রেশন বন্ধ করুন'
+                      : 'Disable vibration'
+                    : isBn
+                      ? 'ভাইব্রেশন চালু করুন'
+                      : 'Enable vibration'
+                }
+                className="flex h-full items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-slate-300 transition-colors hover:bg-slate-800/70 hover:text-white whitespace-nowrap"
+              >
+                {vibrationEnabled ? (
+                  <Vibrate className="h-4 w-4 text-emerald-300" />
+                ) : (
+                  <VibrateOff className="h-4 w-4 text-slate-500" />
+                )}
+              </button>
+            </div>
           </div>
         </div>
 

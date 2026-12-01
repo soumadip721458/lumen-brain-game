@@ -442,7 +442,7 @@ export const MindBattleArena: React.FC<MindBattleArenaProps> = ({
   const tugPct = totalCombined > 0 ? Math.max(12, Math.min(88, (score / totalCombined) * 100)) : 50;
 
   return (
-    <div className="flex min-h-full w-full flex-col bg-[#080C14] touch-manipulation overscroll-y-contain select-none">
+    <div className="flex min-h-full w-full flex-col bg-[#080C14] touch-manipulation overscroll-y-none select-none">
       {/* Top Split HUD: Player 1 vs Opponent Live Progress + Round Counter */}
       <header className="border-b border-slate-800/90 bg-[#0B111E]/95 px-3 py-3 sm:px-6">
         <div className="mx-auto max-w-4xl">

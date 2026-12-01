@@ -1824,7 +1824,7 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
       (activeRunKind === 'battle-seed' && incomingBattleSeed !== null);
 
     return (
-      <div className="min-h-full w-full bg-[#080C14] text-slate-100">
+      <div className="min-h-full w-full bg-[#080C14] text-slate-100 touch-manipulation overscroll-y-none select-none">
         <div className="mx-auto flex w-full max-w-3xl flex-col px-4 pt-4 pb-16 sm:px-6 sm:pt-6">
           {/* Top Exam HUD */}
           <header className="flex flex-wrap items-center justify-between gap-2.5">

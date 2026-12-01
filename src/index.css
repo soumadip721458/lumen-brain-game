@@ -15,8 +15,20 @@
     background-color: #080c14;
     color: #f1f5f9;
     font-family: var(--font-sans);
-    overscroll-behavior-y: contain;
+    overscroll-behavior-y: none;
+    overscroll-behavior-x: none;
     -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  input,
+  textarea,
+  [data-selectable="true"] {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
   }
 
   button {

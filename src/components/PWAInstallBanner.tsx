@@ -26,14 +26,14 @@ function isDismissedForSession(): boolean {
 export const PWAInstallBanner: React.FC = () => {
   const { lang } = useLanguage();
   const isBn = lang === 'bn';
-  const { isInstallable, isInstalled, isIOS, isMobile, install } = usePWAInstall();
+  const { isInstallable, isInstalled, isStandaloneApp, isIOS, isMobile, install } = usePWAInstall();
 
   const [dismissed, setDismissed] = useState<boolean>(() => isDismissedForSession());
   const [installing, setInstalling] = useState<boolean>(false);
   const [showStepTooltip, setShowStepTooltip] = useState<boolean>(false);
 
-  // Never show when already installed in standalone mode, dismissed, or non-mobile desktop
-  if (isInstalled || dismissed || (!isMobile && !isIOS)) {
+  // Never show when already installed in standalone/TWA/WebView mode, dismissed, or non-mobile desktop
+  if (isInstalled || isStandaloneApp || dismissed || (!isMobile && !isIOS)) {
     return null;
   }
 

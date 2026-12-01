@@ -135,6 +135,7 @@ export interface StorageState {
   schemaVersion: number;
   version: number;
   muted: boolean;
+  vibrationEnabled: boolean;
   language: Language;
   playerName: string;
   autoAdvance: boolean;

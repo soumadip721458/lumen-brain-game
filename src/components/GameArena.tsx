@@ -174,8 +174,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
     const prevBodyOverscroll = bodyEl.style.overscrollBehaviorY;
     const prevBodyTouch = bodyEl.style.touchAction;
 
-    htmlEl.style.overscrollBehaviorY = 'contain';
-    bodyEl.style.overscrollBehaviorY = 'contain';
+    htmlEl.style.overscrollBehaviorY = 'none';
+    bodyEl.style.overscrollBehaviorY = 'none';
     bodyEl.style.touchAction = 'manipulation';
 
     return () => {
@@ -300,7 +300,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
   };
 
   return (
-    <div className="flex min-h-full w-full flex-col bg-[#080C14] touch-manipulation overscroll-y-contain select-none">
+    <div className="flex min-h-full w-full flex-col bg-[#080C14] touch-manipulation overscroll-y-none select-none">
       <GameHud
         game={game}
         timeRemaining={timeRemaining}
@@ -317,7 +317,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
       />
 
       {/* Centered Playfield (>85% unobstructed canvas, locked against mobile scroll/zoom) */}
-      <main className="relative flex flex-1 flex-col items-center justify-center px-4 py-4 touch-manipulation overscroll-y-contain sm:px-6 sm:py-7">
+      <main className="relative flex flex-1 flex-col items-center justify-center px-4 py-4 touch-manipulation overscroll-y-none select-none sm:px-6 sm:py-7">
         {/* Non-occluding floating score/level feedback lane */}
         <div
           className="pointer-events-none mb-2 flex h-7 items-center justify-center"

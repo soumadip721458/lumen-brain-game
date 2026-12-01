@@ -14,7 +14,7 @@ import { soundEngine } from '../utils/sound';
 export const PWAInstallHeaderButton: React.FC = () => {
   const { lang } = useLanguage();
   const isBn = lang === 'bn';
-  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const { isInstallable, isInstalled, isStandaloneApp, isIOS, install } = usePWAInstall();
 
   const [installing, setInstalling] = useState(false);
   const [showTooltip, setShowTooltip] = useState(false);
@@ -43,7 +43,7 @@ export const PWAInstallHeaderButton: React.FC = () => {
     };
   }, [showTooltip]);
 
-  if (isInstalled) {
+  if (isInstalled || isStandaloneApp) {
     return null;
   }
 

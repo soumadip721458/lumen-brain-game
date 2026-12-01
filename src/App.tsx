@@ -3,24 +3,25 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdBannerSlot } from './components/AdBannerSlot';
 import { BattleSummaryModal } from './components/BattleSummaryModal';
 import { ChallengeIntroScreen } from './components/ChallengeIntroScreen';
 import { ChallengeModal } from './components/ChallengeModal';
 import { ExamArenaFlow, ExamArenaStage } from './components/ExamArenaFlow';
+import { ExitAppModal } from './components/ExitAppModal';
 import { GameArena } from './components/GameArena';
 import { HomeDashboard } from './components/HomeDashboard';
 import { HowToPlayModal } from './components/HowToPlayModal';
 import { LegalModal, LegalModalPage } from './components/LegalModal';
 import { LevelUpRewardModal } from './components/LevelUpRewardModal';
 import { MindBattleFlow, MindBattleStage } from './components/MindBattleFlow';
-import { OfflineOverlay } from './components/OfflineOverlay';
 import { PlayerProfileModal, ProfileModalTab } from './components/PlayerProfileModal';
 import { ProfileAnalyticsView } from './components/ProfileAnalyticsView';
 import { PWAInstallBanner } from './components/PWAInstallBanner';
 import { SummaryModal } from './components/SummaryModal';
 import { LanguageProvider } from './context/LanguageContext';
+import { usePWAInstall } from './hooks/usePWAInstall';
 import {
   BattleSummaryData,
   GAME_LIST,
@@ -104,9 +105,11 @@ function buildReplyBattleSummary(reply: BattleResultReplyPayload): BattleSummary
 }
 
 export default function App() {
+  const { isStandaloneApp } = usePWAInstall();
   const [storage, setStorage] = useState<StorageState>(() => {
     const loaded = loadPlayerData();
     soundEngine.setMuted(loaded.muted);
+    soundEngine.setVibrationEnabled(loaded.vibrationEnabled ?? true);
     return loaded;
   });
 
@@ -206,31 +209,8 @@ export default function App() {
   const [helpGameId, setHelpGameId] = useState<GameId | null>(null);
   const [legalPage, setLegalPage] = useState<LegalModalPage | null>(null);
   const [reviveUsed, setReviveUsed] = useState<boolean>(false);
-  const [isOffline, setIsOffline] = useState<boolean>(() =>
-    typeof navigator !== 'undefined' ? !navigator.onLine : false
-  );
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const handleOnline = () => setIsOffline(false);
-    const handleOffline = () => setIsOffline(true);
-
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
-  }, []);
-
-  const handleRetryConnection = useCallback((): boolean => {
-    const online = typeof navigator !== 'undefined' ? navigator.onLine : true;
-    setIsOffline(!online);
-    if (online) {
-      soundEngine.playTap();
-    }
-    return online;
-  }, []);
+  const [exitConfirmOpen, setExitConfirmOpen] = useState<boolean>(false);
+  const allowExitRef = useRef<boolean>(false);
 
   const helpGame = useMemo(
     () => (helpGameId ? GAME_LIST.find((g) => g.id === helpGameId) ?? null : null),
@@ -365,6 +345,7 @@ export default function App() {
 
   const handleRestoreProgress = useCallback((restoredState: StorageState) => {
     soundEngine.setMuted(restoredState.muted);
+    soundEngine.setVibrationEnabled(restoredState.vibrationEnabled ?? true);
     saveStorageState(restoredState);
     setStorage(restoredState);
     if (!restoredState.muted) {
@@ -380,6 +361,19 @@ export default function App() {
       saveStorageState(nextState);
       if (!nextMuted) {
         soundEngine.playTap();
+      }
+      return nextState;
+    });
+  }, []);
+
+  const handleToggleVibration = useCallback(() => {
+    setStorage((prev) => {
+      const nextEnabled = !(prev.vibrationEnabled ?? true);
+      soundEngine.setVibrationEnabled(nextEnabled);
+      const nextState: StorageState = { ...prev, vibrationEnabled: nextEnabled };
+      saveStorageState(nextState);
+      if (nextEnabled) {
+        soundEngine.vibrate(25);
       }
       return nextState;
     });
@@ -701,6 +695,119 @@ export default function App() {
     [sessionMode, storage]
   );
 
+  const navStateRef = useRef({
+    phase,
+    profileModalOpen,
+    challengeModalOpen,
+    helpGameId,
+    legalPage,
+    levelUpCelebration,
+    exitConfirmOpen,
+  });
+
+  useEffect(() => {
+    navStateRef.current = {
+      phase,
+      profileModalOpen,
+      challengeModalOpen,
+      helpGameId,
+      legalPage,
+      levelUpCelebration,
+      exitConfirmOpen,
+    };
+  }, [
+    phase,
+    profileModalOpen,
+    challengeModalOpen,
+    helpGameId,
+    legalPage,
+    levelUpCelebration,
+    exitConfirmOpen,
+  ]);
+
+  // Intercept Android hardware / browser Back button (popstate) so Home shows native Exit dialog
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const pushSentinelState = () => {
+      try {
+        window.history.pushState({ lumenGuard: true }, '');
+      } catch {
+        // Ignore history API restrictions in sandboxed preview contexts
+      }
+    };
+
+    if (!window.history.state?.lumenGuard) {
+      pushSentinelState();
+    }
+
+    const handlePopState = () => {
+      if (allowExitRef.current) return;
+
+      const current = navStateRef.current;
+      pushSentinelState();
+
+      if (current.exitConfirmOpen) {
+        setExitConfirmOpen(false);
+        return;
+      }
+      if (current.legalPage) {
+        setLegalPage(null);
+        return;
+      }
+      if (current.helpGameId) {
+        setHelpGameId(null);
+        return;
+      }
+      if (current.levelUpCelebration) {
+        setLevelUpCelebration(null);
+        return;
+      }
+      if (current.profileModalOpen) {
+        setProfileModalOpen(false);
+        return;
+      }
+      if (current.challengeModalOpen) {
+        setChallengeModalOpen(false);
+        return;
+      }
+      if (current.phase === 'PLAYING') {
+        setPhase('PAUSED');
+        return;
+      }
+      if (current.phase !== 'HOME') {
+        handleExitToDashboard();
+        return;
+      }
+
+      soundEngine.playTap();
+      setExitConfirmOpen(true);
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [handleExitToDashboard]);
+
+  const handleCancelExit = useCallback(() => {
+    soundEngine.playTap();
+    setExitConfirmOpen(false);
+  }, []);
+
+  const handleConfirmExit = useCallback(() => {
+    allowExitRef.current = true;
+    setExitConfirmOpen(false);
+    try {
+      window.close();
+    } catch {
+      // Ignore browser close restrictions
+    }
+    try {
+      window.history.go(-2);
+    } catch {
+      // Fallback no-op
+    }
+  }, []);
+
   // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -709,7 +816,7 @@ export default function App() {
         target &&
         (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA');
 
-      if (isTextInput || isOffline) return;
+      if (isTextInput) return;
 
       if (e.key === 'm' || e.key === 'M') {
         e.preventDefault();
@@ -718,6 +825,11 @@ export default function App() {
       }
 
       if (e.key === 'Escape') {
+        if (exitConfirmOpen) {
+          e.preventDefault();
+          setExitConfirmOpen(false);
+          return;
+        }
         if (legalPage) {
           e.preventDefault();
           setLegalPage(null);
@@ -760,6 +872,7 @@ export default function App() {
       const isButtonFocused = target && target.tagName === 'BUTTON';
       if (
         phase === 'HOME' &&
+        !exitConfirmOpen &&
         !profileModalOpen &&
         !challengeModalOpen &&
         !helpGameId &&
@@ -780,7 +893,7 @@ export default function App() {
     phase,
     mindBattleStage,
     examArenaStage,
-    isOffline,
+    exitConfirmOpen,
     profileModalOpen,
     challengeModalOpen,
     helpGameId,
@@ -834,7 +947,9 @@ export default function App() {
           playerLevelInfo={playerLevelInfo}
           examStats={storage.examStats ?? createEmptyExamStats()}
           muted={storage.muted}
+          vibrationEnabled={storage.vibrationEnabled ?? true}
           onToggleMute={handleToggleMute}
+          onToggleVibration={handleToggleVibration}
           onStartGame={(id) => handleStartSoloGame(id, 1)}
           onOpenMindBattle={() => {
             soundEngine.playTap();
@@ -910,7 +1025,9 @@ export default function App() {
         <ProfileAnalyticsView
           storage={storage}
           muted={storage.muted}
+          vibrationEnabled={storage.vibrationEnabled ?? true}
           onToggleMute={handleToggleMute}
+          onToggleVibration={handleToggleVibration}
           onSavePlayerName={handleSavePlayerName}
           onOpenProfileModal={() => {
             soundEngine.playTap();
@@ -977,8 +1094,8 @@ export default function App() {
           game={activeGame}
           seed={activeSeed}
           initialLevel={activeStartLevel}
-          paused={phase === 'PAUSED' || helpGameId !== null || isOffline}
-          showPauseModal={phase === 'PAUSED' && helpGameId === null && !isOffline}
+          paused={phase === 'PAUSED' || helpGameId !== null}
+          showPauseModal={phase === 'PAUSED' && helpGameId === null}
           muted={storage.muted}
           activePlayerLabel={activePlayerLabel}
           vsTarget={vsTarget}
@@ -1011,7 +1128,7 @@ export default function App() {
               : storage.playerName || 'Player 1'
           }
           autoAdvance={storage.autoAdvance}
-          autoAdvancePaused={challengeModalOpen || helpGameId !== null || isOffline}
+          autoAdvancePaused={challengeModalOpen || helpGameId !== null}
           autoShowShareBanner={sessionMode.type === 'SEEDED_CREATE'}
           canRevive={!reviveUsed}
           onToggleAutoAdvance={handleToggleAutoAdvance}
@@ -1040,6 +1157,10 @@ export default function App() {
         <PlayerProfileModal
           storage={storage}
           initialTab={profileModalInitialTab}
+          muted={storage.muted}
+          vibrationEnabled={storage.vibrationEnabled ?? true}
+          onToggleMute={handleToggleMute}
+          onToggleVibration={handleToggleVibration}
           onUpdateProfile={handleUpdatePlayerProfile}
           onOpenFullAnalytics={() => {
             setProfileModalOpen(false);
@@ -1098,7 +1219,11 @@ export default function App() {
         />
       )}
 
-      {phase === 'HOME' && <PWAInstallBanner />}
+      {phase === 'HOME' && !isStandaloneApp && <PWAInstallBanner />}
+
+      {exitConfirmOpen && (
+        <ExitAppModal onCancel={handleCancelExit} onConfirmExit={handleConfirmExit} />
+      )}
 
       {(phase === 'HOME' ||
         phase === 'PROFILE' ||
@@ -1106,8 +1231,6 @@ export default function App() {
         phase === 'BATTLE_SUMMARY' ||
         (phase === 'MIND_BATTLE' && mindBattleStage !== 'playing') ||
         (phase === 'EXAM_ARENA' && examArenaStage !== 'playing')) && <AdBannerSlot />}
-
-      {isOffline && <OfflineOverlay onRetry={handleRetryConnection} />}
     </div>
     </LanguageProvider>
   );

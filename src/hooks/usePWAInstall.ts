@@ -10,12 +10,32 @@ interface WindowWithInstallPrompt extends Window {
   __lumenDeferredInstallPrompt?: BeforeInstallPromptEvent | null;
 }
 
-function detectStandalone(): boolean {
+/**
+ * Detects whether Lumen is running inside a native app shell:
+ * - Installed PWA standalone / fullscreen display mode
+ * - Android Trusted Web Activity (TWA) via `android-app://` referrer
+ * - iOS Home Screen standalone mode (`navigator.standalone`)
+ * - Android WebView container (`; wv)` user agent)
+ */
+export function detectStandaloneAppMode(): boolean {
   if (typeof window === 'undefined') return false;
-  return (
+
+  const isStandaloneMedia =
     window.matchMedia('(display-mode: standalone)').matches ||
-    (window.navigator as unknown as { standalone?: boolean }).standalone === true
-  );
+    window.matchMedia('(display-mode: fullscreen)').matches ||
+    window.matchMedia('(display-mode: window-controls-overlay)').matches;
+
+  const isIOSStandalone =
+    (window.navigator as unknown as { standalone?: boolean }).standalone === true;
+
+  const isAndroidTWA =
+    typeof document !== 'undefined' &&
+    typeof document.referrer === 'string' &&
+    document.referrer.includes('android-app://');
+
+  const isAndroidWebView = /;\s*wv\)/i.test(window.navigator.userAgent || '');
+
+  return isStandaloneMedia || isIOSStandalone || isAndroidTWA || isAndroidWebView;
 }
 
 function detectIOS(): boolean {
@@ -40,14 +60,14 @@ export function usePWAInstall() {
     if (typeof window === 'undefined') return null;
     return (window as WindowWithInstallPrompt).__lumenDeferredInstallPrompt ?? null;
   });
-  const [isInstalled, setIsInstalled] = useState<boolean>(() => detectStandalone());
+  const [isInstalled, setIsInstalled] = useState<boolean>(() => detectStandaloneAppMode());
   const [isIOS, setIsIOS] = useState<boolean>(() => detectIOS());
   const [isMobile, setIsMobile] = useState<boolean>(() => detectMobile());
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    setIsInstalled(detectStandalone());
+    setIsInstalled(detectStandaloneAppMode());
     setIsIOS(detectIOS());
     setIsMobile(detectMobile());
 
@@ -61,10 +81,11 @@ export function usePWAInstall() {
     syncEarlyPrompt();
 
     const standaloneQuery = window.matchMedia('(display-mode: standalone)');
+    const fullscreenQuery = window.matchMedia('(display-mode: fullscreen)');
     const mobileQuery = window.matchMedia('(max-width: 767px)');
 
-    const handleDisplayModeChange = (e: MediaQueryListEvent) => {
-      if (e.matches) {
+    const handleDisplayModeChange = () => {
+      if (detectStandaloneAppMode()) {
         setIsInstalled(true);
         setDeferredPrompt(null);
       }
@@ -91,6 +112,7 @@ export function usePWAInstall() {
     window.addEventListener('lumen-pwa-prompt-ready', syncEarlyPrompt);
     window.addEventListener('appinstalled', handleAppInstalled);
     standaloneQuery.addEventListener?.('change', handleDisplayModeChange);
+    fullscreenQuery.addEventListener?.('change', handleDisplayModeChange);
     mobileQuery.addEventListener?.('change', handleMobileQueryChange);
 
     return () => {
@@ -98,6 +120,7 @@ export function usePWAInstall() {
       window.removeEventListener('lumen-pwa-prompt-ready', syncEarlyPrompt);
       window.removeEventListener('appinstalled', handleAppInstalled);
       standaloneQuery.removeEventListener?.('change', handleDisplayModeChange);
+      fullscreenQuery.removeEventListener?.('change', handleDisplayModeChange);
       mobileQuery.removeEventListener?.('change', handleMobileQueryChange);
     };
   }, []);
@@ -124,8 +147,83 @@ export function usePWAInstall() {
   return {
     isInstallable: Boolean(deferredPrompt),
     isInstalled,
+    isStandaloneApp: isInstalled,
     isIOS,
     isMobile,
     install,
   };
+}
+
+/**
+ * Verifies whether the Lumen Service Worker and offline cache are active
+ * so the UI can display an accurate "Offline Ready" badge in Profile / Settings.
+ */
+export function useOfflineReady(): { isOfflineReady: boolean; isOfflineNow: boolean } {
+  const [isOfflineReady, setIsOfflineReady] = useState<boolean>(false);
+  const [isOfflineNow, setIsOfflineNow] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    let cancelled = false;
+
+    const verifyCacheStatus = async () => {
+      try {
+        if ('caches' in window) {
+          const keys = await window.caches.keys();
+          if (keys.some((k) => k.startsWith('lumen-runtime-'))) {
+            if (!cancelled) setIsOfflineReady(true);
+            return;
+          }
+        }
+        if ('serviceWorker' in navigator) {
+          const reg = await navigator.serviceWorker.getRegistration();
+          if (reg?.active && !cancelled) {
+            setIsOfflineReady(true);
+            reg.active.postMessage({ type: 'LUMEN_PING_OFFLINE_READY' });
+          }
+        }
+      } catch {
+        // Ignore restricted cache storage contexts
+      }
+    };
+
+    verifyCacheStatus();
+
+    const handleSwMessage = (event: MessageEvent) => {
+      if (event.data && event.data.type === 'LUMEN_OFFLINE_READY') {
+        if (!cancelled) setIsOfflineReady(true);
+      }
+    };
+
+    const handleOnline = () => setIsOfflineNow(false);
+    const handleOffline = () => setIsOfflineNow(true);
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', handleSwMessage);
+      navigator.serviceWorker.ready
+        .then((reg) => {
+          if (!cancelled && reg.active) {
+            setIsOfflineReady(true);
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+      }
+    };
+  }, []);
+
+  return { isOfflineReady, isOfflineNow };
 }
