@@ -23,14 +23,20 @@ jobs:
 
       - name: Install dependencies & Build Web App
         run: |
-          npm install
+          npm install --legacy-peer-deps
           npm run build
 
       - name: Setup Capacitor & Android
         run: |
-          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npm install @capacitor/core @capacitor/cli @capacitor/android --legacy-peer-deps
           rm -rf capacitor.config.* android
-          npx cap init "Lumen Brain Game" "com.lumen.braingame" --web-dir dist
+          cat << 'EOF' > capacitor.config.json
+          {
+            "appId": "com.lumen.braingame",
+            "appName": "Lumen Brain Game",
+            "webDir": "dist"
+          }
+          EOF
           npx cap add android
           npx cap sync android
 
