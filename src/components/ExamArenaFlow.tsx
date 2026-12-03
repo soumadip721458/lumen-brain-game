@@ -60,6 +60,12 @@ import {
   markExamQuestionsSeen,
 } from '../utils/examBank';
 import { generateSeedCode } from '../utils/rng';
+import {
+  ExamBattleAntiCheatTracker,
+  SlidingWindowRateLimiter,
+  createExamBattleTracker,
+  validateExamBattlePeerMessage,
+} from '../utils/security';
 import { soundEngine } from '../utils/sound';
 import { LanguageToggle } from './LanguageToggle';
 import { OfflineMultiplayerDialog } from './OfflineMultiplayerDialog';
@@ -218,6 +224,16 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
   const selectedSubjectRef = useRef<ExamSubjectId>(selectedSubject);
   const playerNameRef = useRef<string>(playerName);
   const langRef = useRef(lang);
+  // Anti-hijack room lock, anti-spoofing tracker, and matchmaking/message rate limiters
+  const roomLockedRef = useRef<boolean>(false);
+  const examAntiCheatRef = useRef<ExamBattleAntiCheatTracker>(createExamBattleTracker());
+  const inboundLimiterRef = useRef<SlidingWindowRateLimiter>(
+    new SlidingWindowRateLimiter(18, 3000)
+  );
+  const roomActionLimiterRef = useRef<SlidingWindowRateLimiter>(
+    new SlidingWindowRateLimiter(6, 30_000, 1200)
+  );
+  const rematchStatusRef = useRef(rematchStatus);
 
   const examLevelInfo = useMemo(() => computeExamLevelInfo(examStats), [examStats]);
   const examLevelRef = useRef<number>(examLevelInfo.level);
@@ -228,7 +244,8 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
     playerNameRef.current = playerName;
     langRef.current = lang;
     examLevelRef.current = examLevelInfo.level;
-  }, [examLevelInfo.level, lang, playerName, selectedExam, selectedSubject]);
+    rematchStatusRef.current = rematchStatus;
+  }, [examLevelInfo.level, lang, playerName, rematchStatus, selectedExam, selectedSubject]);
 
   useEffect(() => {
     onStageChange?.(stage);
@@ -265,6 +282,9 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
       }
       peerRef.current = null;
     }
+    roomLockedRef.current = false;
+    examAntiCheatRef.current = createExamBattleTracker();
+    inboundLimiterRef.current.reset();
     setP2pConnected(false);
   }, [clearJoinTimeout]);
 
@@ -405,8 +425,12 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
   const wireBattleConnection = useCallback(
     (conn: DataConnection, role: 'host' | 'guest') => {
       connRef.current = conn;
+      roomLockedRef.current = true;
+      examAntiCheatRef.current = createExamBattleTracker();
+      inboundLimiterRef.current.reset();
 
       conn.on('open', () => {
+        if (connRef.current !== conn) return;
         clearJoinTimeout();
         setP2pConnected(true);
         setRoomError(null);
@@ -420,12 +444,14 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
       });
 
       conn.on('data', (raw) => {
-        const msg = raw as ExamBattlePeerMessage;
-        if (!msg || typeof msg !== 'object' || !('type' in msg)) return;
+        if (connRef.current !== conn) return;
+        if (!inboundLimiterRef.current.tryConsume().allowed) return;
+
+        const msg = validateExamBattlePeerMessage(raw, role, examAntiCheatRef.current);
+        if (!msg) return;
 
         switch (msg.type) {
           case 'EXAM_HELLO': {
-            if (role !== 'host') return;
             const sharedSeed = generateSeedCode();
             const examId = selectedExamRef.current;
             const subjectId = selectedSubjectRef.current;
@@ -449,7 +475,7 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
               examId,
               subjectId,
               level,
-              opponentSnapshot: createEmptyBattleSnapshot(msg.name || 'Challenger'),
+              opponentSnapshot: createEmptyBattleSnapshot(msg.name),
             });
             break;
           }
@@ -464,8 +490,8 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
               seed: msg.seed,
               examId: msg.examId,
               subjectId: msg.subjectId,
-              level: msg.examLevel || 1,
-              opponentSnapshot: createEmptyBattleSnapshot(msg.hostName || 'Host'),
+              level: msg.examLevel,
+              opponentSnapshot: createEmptyBattleSnapshot(msg.hostName),
             });
             break;
           }
@@ -505,6 +531,7 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
           }
 
           case 'EXAM_REMATCH_ACCEPT': {
+            if (rematchStatusRef.current !== 'waiting') return;
             soundEngine.playLevelUp();
             setOpponentBattle((prev) => {
               const resetOpp = createEmptyBattleSnapshot(prev.name);
@@ -523,8 +550,12 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
         }
       });
 
-      conn.on('close', () => setP2pConnected(false));
-      conn.on('error', () => setP2pConnected(false));
+      conn.on('close', () => {
+        if (connRef.current === conn) setP2pConnected(false);
+      });
+      conn.on('error', () => {
+        if (connRef.current === conn) setP2pConnected(false);
+      });
     },
     [clearJoinTimeout, launchBattleQuiz, sendPeerMessage]
   );
@@ -535,8 +566,21 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
       setOfflineDialogOpen(true);
       return;
     }
+    const limitCheck = roomActionLimiterRef.current.tryConsume();
+    if (!limitCheck.allowed) {
+      soundEngine.playWrong();
+      const waitSec = Math.max(1, Math.ceil(limitCheck.retryAfterMs / 1000));
+      setRoomStatus('error');
+      setRoomError(
+        langRef.current === 'bn'
+          ? `অনেক দ্রুত চেষ্টা করা হয়েছে। ${waitSec} সেকেন্ড পর আবার চেষ্টা করুন।`
+          : `Too many room requests. Please wait ${waitSec}s and retry.`
+      );
+      return;
+    }
     soundEngine.playTap();
     destroyPeer();
+    roomLockedRef.current = false;
     setRoomError(null);
     setRoomStatus('hosting');
     setCopiedRoomCode(false);
@@ -557,6 +601,15 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
         });
 
         peer.on('connection', (conn) => {
+          // Lock room after first guest connects to prevent room hijacking
+          if (roomLockedRef.current) {
+            try {
+              conn.close();
+            } catch {
+              // Ignore close error
+            }
+            return;
+          }
           wireBattleConnection(conn, 'host');
         });
 
@@ -600,8 +653,22 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
         return;
       }
 
+      const limitCheck = roomActionLimiterRef.current.tryConsume();
+      if (!limitCheck.allowed) {
+        soundEngine.playWrong();
+        const waitSec = Math.max(1, Math.ceil(limitCheck.retryAfterMs / 1000));
+        setRoomStatus('error');
+        setRoomError(
+          langRef.current === 'bn'
+            ? `অনেকবার কোড চেষ্টা করা হয়েছে। ${waitSec} সেকেন্ড অপেক্ষা করুন।`
+            : `Too many join attempts. Please wait ${waitSec}s before trying again.`
+        );
+        return;
+      }
+
       soundEngine.playTap();
       destroyPeer();
+      roomLockedRef.current = false;
       setRoomError(null);
       setRoomStatus('joining');
 
@@ -1158,6 +1225,12 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
   const handleAcceptBattleRematch = () => {
     soundEngine.playLevelUp();
     const nextSeed = generateSeedCode();
+    examAntiCheatRef.current.score = 0;
+    examAntiCheatRef.current.correctCount = 0;
+    examAntiCheatRef.current.wrongCount = 0;
+    examAntiCheatRef.current.answeredCount = 0;
+    examAntiCheatRef.current.speedBonus = 0;
+    examAntiCheatRef.current.finished = false;
     sendPeerMessage({ type: 'EXAM_REMATCH_ACCEPT', seed: nextSeed });
     launchBattleQuiz({
       runKind: 'battle-p2p',

@@ -33,6 +33,7 @@ import {
   SocialAuthProvider,
   StorageState,
 } from '../types/game';
+import { sanitizeDisplayText, sanitizeHttpsUrl } from '../utils/security';
 import { computeCognitiveAnalytics } from '../utils/analytics';
 import { formatLevel, getLocalizedGame } from '../utils/i18n';
 import {
@@ -249,14 +250,14 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
         setSocialBusy(true);
         const user = await bridge.signInWithProvider(provider);
         const syncedName =
-          user.displayName?.trim().slice(0, 24) ||
+          sanitizeDisplayText(user.displayName, '', 24) ||
           displayName ||
           storage.profile.guestId;
         onUpdateProfile(syncedName, {
           ...storage.profile,
           provider,
-          photoUrl: user.photoURL || null,
-          socialEmail: user.email || undefined,
+          photoUrl: sanitizeHttpsUrl(user.photoURL, 500),
+          socialEmail: sanitizeDisplayText(user.email, '', 80) || undefined,
           linkedAt: new Date().toISOString(),
         });
         setNameDraft(syncedName);
@@ -285,18 +286,15 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
     e.preventDefault();
     if (!linkingProvider) return;
     const cleanName =
-      socialNameDraft.trim().slice(0, 24) ||
+      sanitizeDisplayText(socialNameDraft, '', 24) ||
       (displayName.startsWith('Guest_')
         ? linkingProvider === 'google'
           ? 'Google Player'
           : 'FB Challenger'
         : displayName);
-    const cleanEmail = socialEmailDraft.trim().slice(0, 80) || undefined;
-    const rawPhoto = socialPhotoDraft.trim();
-    const cleanPhoto =
-      rawPhoto.startsWith('https://') || rawPhoto.startsWith('http://')
-        ? rawPhoto.slice(0, 500)
-        : null;
+    const cleanEmail = sanitizeDisplayText(socialEmailDraft, '', 80) || undefined;
+    // Enforce HTTPS-only avatar URLs (blocks cleartext http:// in Capacitor WebView)
+    const cleanPhoto = sanitizeHttpsUrl(socialPhotoDraft, 500);
 
     soundEngine.playLevelUp();
     onUpdateProfile(cleanName, {

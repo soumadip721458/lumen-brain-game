@@ -196,6 +196,17 @@ function buildExecutableAdNode(node: ChildNode): Node | null {
     }
   }
 
+  if (tagName === 'iframe') {
+    if (!cloneEl.getAttribute('sandbox')) {
+      cloneEl.setAttribute(
+        'sandbox',
+        'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox'
+      );
+    }
+    cloneEl.setAttribute('referrerpolicy', 'no-referrer-when-downgrade');
+    cloneEl.setAttribute('loading', 'lazy');
+  }
+
   for (const child of Array.from(sourceEl.childNodes)) {
     const builtChild = buildExecutableAdNode(child);
     if (builtChild) {
@@ -264,7 +275,33 @@ export const AdSlot: React.FC<AdSlotProps> = ({
 
     container.appendChild(fragment);
 
+    // Harden dynamically injected ad iframes (sandbox, referrerPolicy, and block cleartext http://)
+    const hardenInjectedFrames = () => {
+      const frames = container.querySelectorAll('iframe');
+      frames.forEach((frame) => {
+        const frameSrc = frame.getAttribute('src');
+        if (frameSrc && frameSrc.trim().toLowerCase().startsWith('http://')) {
+          frame.remove();
+          return;
+        }
+        if (!frame.getAttribute('sandbox')) {
+          frame.setAttribute(
+            'sandbox',
+            'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox'
+          );
+        }
+        if (!frame.getAttribute('referrerpolicy')) {
+          frame.setAttribute('referrerpolicy', 'no-referrer-when-downgrade');
+        }
+      });
+    };
+
+    hardenInjectedFrames();
+    const observer = new MutationObserver(() => hardenInjectedFrames());
+    observer.observe(container, { childList: true, subtree: true });
+
     return () => {
+      observer.disconnect();
       container.replaceChildren();
     };
   }, [activeSnippet]);

@@ -1,4 +1,10 @@
 import { GAME_LIST, GameId, Language } from '../types/game';
+import {
+  ANTI_CHEAT_BOUNDS,
+  clampReactionMs,
+  sanitizeDisplayText,
+  secureRandomToken,
+} from './security';
 
 /**
  * Deterministic seeded PRNG (FNV-1a string hash + Mulberry32).
@@ -53,11 +59,7 @@ export class SeededRandom {
 const SEED_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 export function generateSeedCode(length = 6): string {
-  let out = '';
-  for (let i = 0; i < length; i++) {
-    out += SEED_ALPHABET[Math.floor(Math.random() * SEED_ALPHABET.length)];
-  }
-  return out;
+  return secureRandomToken(SEED_ALPHABET, length);
 }
 
 export interface ChallengePayload {
@@ -282,13 +284,18 @@ export function parseChallengeFromQuery(searchOrUrl: string): ChallengePayload |
       return {
         gameId: compactMode,
         seed,
-        targetScore,
-        challengerName,
+        targetScore: Math.min(ANTI_CHEAT_BOUNDS.MAX_SOLO_ROUND_SCORE, targetScore),
+        challengerName: sanitizeDisplayText(challengerName, 'Friend', 24),
         challengerAccuracy:
           challengerAccuracy !== undefined ? Math.min(100, challengerAccuracy) : undefined,
         challengerReactionMs:
-          challengerReactionMs && challengerReactionMs > 0 ? challengerReactionMs : undefined,
-        challengerLevel: challengerLevel && challengerLevel > 0 ? challengerLevel : undefined,
+          challengerReactionMs !== undefined
+            ? (clampReactionMs(challengerReactionMs) ?? undefined)
+            : undefined,
+        challengerLevel:
+          challengerLevel && challengerLevel > 0
+            ? Math.min(ANTI_CHEAT_BOUNDS.MAX_SOLO_LEVEL, challengerLevel)
+            : undefined,
       };
     }
 
@@ -355,11 +362,17 @@ export function parseChallengeFromQuery(searchOrUrl: string): ChallengePayload |
     return {
       gameId: gameId as GameId,
       seed: seed.trim().toUpperCase().slice(0, 16),
-      targetScore,
-      challengerName: (nameRaw || 'Friend').trim().slice(0, 24) || 'Friend',
-      challengerAccuracy: parseOptionalInt(params.get('a')),
-      challengerReactionMs: parseOptionalInt(params.get('r')),
-      challengerLevel: parseOptionalInt(params.get('l')),
+      targetScore: Math.min(ANTI_CHEAT_BOUNDS.MAX_SOLO_ROUND_SCORE, targetScore),
+      challengerName: sanitizeDisplayText(nameRaw, 'Friend', 24),
+      challengerAccuracy:
+        parseOptionalInt(params.get('a')) !== undefined
+          ? Math.min(100, parseOptionalInt(params.get('a'))!)
+          : undefined,
+      challengerReactionMs: clampReactionMs(parseOptionalInt(params.get('r'))) ?? undefined,
+      challengerLevel:
+        parseOptionalInt(params.get('l')) !== undefined
+          ? Math.min(ANTI_CHEAT_BOUNDS.MAX_SOLO_LEVEL, Math.max(1, parseOptionalInt(params.get('l'))!))
+          : undefined,
     };
   } catch {
     return null;
@@ -585,16 +598,28 @@ export function parseResultReplyFromQuery(searchOrUrl: string): BattleResultRepl
     return {
       gameId: gameId as GameId,
       seed: seed.trim().toUpperCase().slice(0, 16),
-      player1Name: (params.get('p1n') || 'Player 1').trim().slice(0, 24) || 'Player 1',
-      player1Score: p1s,
-      player1Accuracy: parseOptionalInt(params.get('p1a')),
-      player1ReactionMs: parseOptionalInt(params.get('p1r')),
-      player1Level: parseOptionalInt(params.get('p1l')),
-      player2Name: (params.get('p2n') || 'Player 2').trim().slice(0, 24) || 'Player 2',
-      player2Score: p2s,
-      player2Accuracy: parseOptionalInt(params.get('p2a')),
-      player2ReactionMs: parseOptionalInt(params.get('p2r')),
-      player2Level: parseOptionalInt(params.get('p2l')),
+      player1Name: sanitizeDisplayText(params.get('p1n'), 'Player 1', 24),
+      player1Score: Math.min(ANTI_CHEAT_BOUNDS.MAX_SOLO_ROUND_SCORE, p1s),
+      player1Accuracy:
+        parseOptionalInt(params.get('p1a')) !== undefined
+          ? Math.min(100, parseOptionalInt(params.get('p1a'))!)
+          : undefined,
+      player1ReactionMs: clampReactionMs(parseOptionalInt(params.get('p1r'))) ?? undefined,
+      player1Level:
+        parseOptionalInt(params.get('p1l')) !== undefined
+          ? Math.min(ANTI_CHEAT_BOUNDS.MAX_SOLO_LEVEL, Math.max(1, parseOptionalInt(params.get('p1l'))!))
+          : undefined,
+      player2Name: sanitizeDisplayText(params.get('p2n'), 'Player 2', 24),
+      player2Score: Math.min(ANTI_CHEAT_BOUNDS.MAX_SOLO_ROUND_SCORE, p2s),
+      player2Accuracy:
+        parseOptionalInt(params.get('p2a')) !== undefined
+          ? Math.min(100, parseOptionalInt(params.get('p2a'))!)
+          : undefined,
+      player2ReactionMs: clampReactionMs(parseOptionalInt(params.get('p2r'))) ?? undefined,
+      player2Level:
+        parseOptionalInt(params.get('p2l')) !== undefined
+          ? Math.min(ANTI_CHEAT_BOUNDS.MAX_SOLO_LEVEL, Math.max(1, parseOptionalInt(params.get('p2l'))!))
+          : undefined,
     };
   } catch {
     return null;

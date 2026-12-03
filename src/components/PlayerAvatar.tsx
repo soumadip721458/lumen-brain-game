@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AvatarFrameId, SocialAuthProvider } from '../types/game';
 import { getAvatarDef } from '../utils/profile';
+import { sanitizeHttpsUrl } from '../utils/security';
 
 interface PlayerAvatarProps {
   avatarId?: string | null;
@@ -161,7 +162,8 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
   const def = getAvatarDef(avatarId);
-  const showPhoto = Boolean(photoUrl && !imgFailed);
+  const safePhotoUrl = sanitizeHttpsUrl(photoUrl);
+  const showPhoto = Boolean(safePhotoUrl && !imgFailed);
 
   const isGoldFrame = frameId === 'glowing-gold';
   const isPlasmaFrame = frameId === 'animated-plasma';
@@ -217,9 +219,9 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
 
       {/* Avatar Visual Layer */}
       <div className="relative z-10 flex h-full w-full items-center justify-center overflow-hidden rounded-[inherit]">
-        {showPhoto && photoUrl ? (
+        {showPhoto && safePhotoUrl ? (
           <img
-            src={photoUrl}
+            src={safePhotoUrl}
             alt={name || def.nameEn}
             referrerPolicy="no-referrer"
             onError={() => setImgFailed(true)}

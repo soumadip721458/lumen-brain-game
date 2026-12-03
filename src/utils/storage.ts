@@ -24,12 +24,24 @@ import {
   createEmptyBattleRecord,
   generateGuestTag,
 } from './profile';
+import {
+  ANTI_CHEAT_BOUNDS,
+  clampDecimal,
+  clampInt,
+  clampReactionMs,
+  computeIntegritySeal,
+  sanitizeDisplayText,
+  sanitizeHttpsUrl,
+  stableSerialize,
+  verifyIntegritySeal,
+} from './security';
 
 /**
  * Stable localStorage key — NEVER rename or call localStorage.clear() across updates
  * so existing players always keep their progress, scores, levels, and settings.
  */
 export const STORAGE_KEY = 'lumen_cognitive_state_v1';
+const STORAGE_SHADOW_KEY = 'lumen_cognitive_state_v1_guard';
 export const CURRENT_SCHEMA_VERSION = 1;
 const LEGACY_STORAGE_VERSION = 4;
 const SAVE_CODE_PREFIX = 'LUMEN1:';
@@ -59,6 +71,7 @@ const KNOWN_TOP_LEVEL_KEYS = new Set([
   'recentRounds',
   'extraStats',
   'extraFields',
+  '_integrity',
 ]);
 
 const GAME_BENCHMARKS: Record<GameId, { targetScore: number; idealReactionMs: number }> = {
@@ -98,7 +111,10 @@ function toOptionalNonNegativeInt(value: unknown): number | null {
 }
 
 function isValidDateKey(key: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}$/.test(key);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return false;
+  // Block future-dated streak/history injection via localStorage editing
+  const today = getLocalDateKey();
+  return key <= today && key >= '2024-01-01';
 }
 
 /**
@@ -190,7 +206,7 @@ function sanitizePlayerProfile(raw: unknown): PlayerProfileState {
     raw.provider === 'google' || raw.provider === 'facebook' ? raw.provider : 'guest';
   const guestId =
     typeof raw.guestId === 'string' && raw.guestId.trim().length >= 3
-      ? raw.guestId.trim().slice(0, 24)
+      ? sanitizeDisplayText(raw.guestId, generateGuestTag(), 24)
       : generateGuestTag();
   const avatarId =
     typeof raw.avatarId === 'string' && VALID_AVATAR_IDS.has(raw.avatarId)
@@ -208,11 +224,8 @@ function sanitizePlayerProfile(raw: unknown): PlayerProfileState {
     typeof raw.equippedFrameId === 'string' && VALID_FRAME_IDS.has(raw.equippedFrameId)
       ? (raw.equippedFrameId as AvatarFrameId)
       : 'default';
-  const photoUrl =
-    typeof raw.photoUrl === 'string' &&
-    (raw.photoUrl.startsWith('https://') || raw.photoUrl.startsWith('http://'))
-      ? raw.photoUrl.slice(0, 500)
-      : null;
+  // Enforce strict HTTPS-only avatar URLs (blocks http:// mixed content and javascript:/data: URIs)
+  const photoUrl = sanitizeHttpsUrl(raw.photoUrl, 500);
 
   return {
     guestId,
@@ -222,26 +235,31 @@ function sanitizePlayerProfile(raw: unknown): PlayerProfileState {
     equippedThemeId,
     equippedFrameId,
     hardcoreSuddenDeath: Boolean(raw.hardcoreSuddenDeath),
-    lastCelebratedLevel: toPositiveInt(raw.lastCelebratedLevel, 1),
+    lastCelebratedLevel: clampInt(raw.lastCelebratedLevel, 1, 100, 1),
     provider,
     socialEmail:
       typeof raw.socialEmail === 'string' && raw.socialEmail.trim().length > 0
-        ? raw.socialEmail.trim().slice(0, 80)
+        ? sanitizeDisplayText(raw.socialEmail, '', 80) || undefined
         : undefined,
     linkedAt: typeof raw.linkedAt === 'string' ? raw.linkedAt.slice(0, 40) : undefined,
-    xp: toNonNegativeInt(raw.xp, 0),
+    xp: clampInt(raw.xp, 0, ANTI_CHEAT_BOUNDS.MAX_PLAYER_XP, 0),
   };
 }
 
 function sanitizeBattleRecord(raw: unknown): BattleRecordStats {
   const base = createEmptyBattleRecord();
   if (!isPlainObject(raw)) return base;
+  const wins = clampInt(raw.wins, 0, 50_000, 0);
+  const losses = clampInt(raw.losses, 0, 50_000, 0);
+  const draws = clampInt(raw.draws, 0, 50_000, 0);
+  const bestWinStreak = clampInt(raw.bestWinStreak, 0, wins, 0);
+  const currentWinStreak = clampInt(raw.currentWinStreak, 0, bestWinStreak, 0);
   return {
-    wins: toNonNegativeInt(raw.wins, 0),
-    losses: toNonNegativeInt(raw.losses, 0),
-    draws: toNonNegativeInt(raw.draws, 0),
-    currentWinStreak: toNonNegativeInt(raw.currentWinStreak, 0),
-    bestWinStreak: toNonNegativeInt(raw.bestWinStreak, 0),
+    wins,
+    losses,
+    draws,
+    currentWinStreak,
+    bestWinStreak,
   };
 }
 
@@ -256,24 +274,22 @@ export function createEmptyExamStats(): ExamStats {
   };
 }
 
-function toSafeDecimal(value: unknown, fallback: number): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
-  return Math.round(value * 100) / 100;
-}
-
 function sanitizeExamStats(raw: unknown): ExamStats {
   const base = createEmptyExamStats();
   if (!isPlainObject(raw)) return base;
+  const testsCompleted = clampInt(raw.testsCompleted, 0, 50_000, 0);
+  const totalQuestionsAnswered = clampInt(raw.totalQuestionsAnswered, 0, 1_000_000, 0);
+  const totalCorrect = clampInt(raw.totalCorrect, 0, totalQuestionsAnswered, 0);
   return {
-    testsCompleted: toNonNegativeInt(raw.testsCompleted, 0),
-    totalQuestionsAnswered: toNonNegativeInt(raw.totalQuestionsAnswered, 0),
-    totalCorrect: toNonNegativeInt(raw.totalCorrect, 0),
-    bestScore: Math.max(0, toSafeDecimal(raw.bestScore, 0)),
-    bestAccuracy: Math.min(100, toNonNegativeInt(raw.bestAccuracy, 0)),
-    bestMockScore: Math.max(0, toSafeDecimal(raw.bestMockScore, 0)),
+    testsCompleted,
+    totalQuestionsAnswered,
+    totalCorrect,
+    bestScore: clampDecimal(raw.bestScore, 0, ANTI_CHEAT_BOUNDS.MAX_EXAM_SOLO_SCORE, 0),
+    bestAccuracy: clampInt(raw.bestAccuracy, 0, 100, 0),
+    bestMockScore: clampDecimal(raw.bestMockScore, 0, ANTI_CHEAT_BOUNDS.MAX_EXAM_SOLO_SCORE, 0),
     lastExamId:
       typeof raw.lastExamId === 'string' && raw.lastExamId.trim().length > 0
-        ? raw.lastExamId.trim().slice(0, 32)
+        ? sanitizeDisplayText(raw.lastExamId, '', 32) || undefined
         : undefined,
   };
 }
@@ -283,25 +299,29 @@ function sanitizeGameStats(raw: unknown): GameStats {
   if (!isPlainObject(raw)) return base;
 
   const merged = deepMergeWithDefaults(base, raw);
+  const lastScoreRaw = toOptionalNonNegativeInt(merged.lastScore);
   return {
-    highScore: toNonNegativeInt(merged.highScore, 0),
-    bestReactionMs: toOptionalPositiveInt(merged.bestReactionMs),
-    bestAccuracy: Math.min(100, toNonNegativeInt(merged.bestAccuracy, 0)),
-    bestStreak: toNonNegativeInt(merged.bestStreak, 0),
-    maxLevel: toPositiveInt(merged.maxLevel, 1),
-    gamesPlayed: toNonNegativeInt(merged.gamesPlayed, 0),
-    lastScore: toOptionalNonNegativeInt(merged.lastScore),
+    highScore: clampInt(merged.highScore, 0, ANTI_CHEAT_BOUNDS.MAX_SOLO_ROUND_SCORE, 0),
+    bestReactionMs: clampReactionMs(merged.bestReactionMs),
+    bestAccuracy: clampInt(merged.bestAccuracy, 0, 100, 0),
+    bestStreak: clampInt(merged.bestStreak, 0, ANTI_CHEAT_BOUNDS.MAX_SOLO_STREAK, 0),
+    maxLevel: clampInt(merged.maxLevel, 1, ANTI_CHEAT_BOUNDS.MAX_SOLO_LEVEL, 1),
+    gamesPlayed: clampInt(merged.gamesPlayed, 0, 100_000, 0),
+    lastScore:
+      lastScoreRaw !== null
+        ? Math.min(ANTI_CHEAT_BOUNDS.MAX_SOLO_ROUND_SCORE, lastScoreRaw)
+        : null,
   };
 }
 
 function sanitizeDailyDomainEntry(raw: unknown): DailyDomainEntry | null {
   if (!isPlainObject(raw)) return null;
   return {
-    bestScore: toNonNegativeInt(raw.bestScore, 0),
-    bestAccuracy: Math.min(100, toNonNegativeInt(raw.bestAccuracy, 0)),
-    bestReactionMs: toOptionalPositiveInt(raw.bestReactionMs),
-    roundsPlayed: toNonNegativeInt(raw.roundsPlayed, 0),
-    domainPoints: Math.min(250, toNonNegativeInt(raw.domainPoints, 0)),
+    bestScore: clampInt(raw.bestScore, 0, ANTI_CHEAT_BOUNDS.MAX_SOLO_ROUND_SCORE, 0),
+    bestAccuracy: clampInt(raw.bestAccuracy, 0, 100, 0),
+    bestReactionMs: clampReactionMs(raw.bestReactionMs),
+    roundsPlayed: clampInt(raw.roundsPlayed, 0, 500, 0),
+    domainPoints: clampInt(raw.domainPoints, 0, ANTI_CHEAT_BOUNDS.MAX_DAILY_DOMAIN_POINTS, 0),
   };
 }
 
@@ -328,10 +348,8 @@ function sanitizeDailyHistory(raw: unknown): Record<string, DailyRecord> {
       }
     }
 
-    const brainScore =
-      typeof entry.brainScore === 'number' && Number.isFinite(entry.brainScore)
-        ? Math.min(1000, toNonNegativeInt(entry.brainScore, 0))
-        : computeDailyBrainScore(domains);
+    // Always derive brainScore from verified domain entries rather than trusting raw localStorage values
+    const brainScore = computeDailyBrainScore(domains);
 
     cleaned[dateKey] = {
       date: dateKey,
@@ -356,7 +374,7 @@ function sanitizeDailyTasks(raw: unknown): Record<string, string[]> {
     const val = raw[dateKey];
     if (Array.isArray(val)) {
       cleaned[dateKey] = val
-        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .filter((item): item is string => typeof item === 'string' && KNOWN_GAME_IDS.has(item))
         .slice(0, 32);
     }
   }
@@ -368,18 +386,22 @@ function sanitizeRoundMetrics(raw: unknown): RoundMetrics | null {
   if (!isPlainObject(raw)) return null;
   if (typeof raw.gameId !== 'string' || !KNOWN_GAME_IDS.has(raw.gameId)) return null;
 
+  const correctCount = clampInt(raw.correctCount, 0, ANTI_CHEAT_BOUNDS.MAX_SOLO_CORRECT, 0);
+  const wrongCount = clampInt(raw.wrongCount, 0, ANTI_CHEAT_BOUNDS.MAX_SOLO_WRONG, 0);
+  const clampedReaction = clampReactionMs(raw.avgReactionMs) ?? 0;
+
   return {
     gameId: raw.gameId as GameId,
-    seed: typeof raw.seed === 'string' ? raw.seed.slice(0, 32) : 'LEGACY',
-    score: toNonNegativeInt(raw.score, 0),
-    correctCount: toNonNegativeInt(raw.correctCount, 0),
-    wrongCount: toNonNegativeInt(raw.wrongCount, 0),
-    accuracy: Math.min(100, toNonNegativeInt(raw.accuracy, 0)),
-    avgReactionMs: toNonNegativeInt(raw.avgReactionMs, 0),
-    maxStreak: toNonNegativeInt(raw.maxStreak, 0),
-    startLevel: toPositiveInt(raw.startLevel, 1),
-    endLevel: toPositiveInt(raw.endLevel, 1),
-    maxLevel: toPositiveInt(raw.maxLevel, 1),
+    seed: typeof raw.seed === 'string' ? sanitizeDisplayText(raw.seed, 'LEGACY', 32) : 'LEGACY',
+    score: clampInt(raw.score, 0, ANTI_CHEAT_BOUNDS.MAX_SOLO_ROUND_SCORE, 0),
+    correctCount,
+    wrongCount,
+    accuracy: clampInt(raw.accuracy, 0, 100, 0),
+    avgReactionMs: correctCount > 0 ? clampedReaction : 0,
+    maxStreak: clampInt(raw.maxStreak, 0, Math.max(correctCount, 1), 0),
+    startLevel: clampInt(raw.startLevel, 1, ANTI_CHEAT_BOUNDS.MAX_SOLO_LEVEL, 1),
+    endLevel: clampInt(raw.endLevel, 1, ANTI_CHEAT_BOUNDS.MAX_SOLO_LEVEL, 1),
+    maxLevel: clampInt(raw.maxLevel, 1, ANTI_CHEAT_BOUNDS.MAX_SOLO_LEVEL, 1),
     completedAt:
       typeof raw.completedAt === 'string' && raw.completedAt.length > 0
         ? raw.completedAt.slice(0, 40)
@@ -529,9 +551,53 @@ export function migratePlayerData(raw: unknown): StorageState {
 }
 
 /**
- * Primary backward-compatible loader.
- * Deep-merges saved localStorage data with defaults for any newly added fields,
- * never calling localStorage.clear() or overwriting existing progress blindly.
+ * Builds a deterministic canonical string over all tamper-sensitive gameplay stats,
+ * scores, reaction times, streaks, XP, battle records, and exam scores.
+ */
+function buildStorageIntegrityCanonical(state: StorageState): string {
+  return stableSerialize({
+    xp: state.profile.xp,
+    stats: state.stats,
+    dailyHistory: state.dailyHistory,
+    battleRecord: state.battleRecord,
+    examStats: state.examStats ?? createEmptyExamStats(),
+    recentRounds: state.recentRounds.slice(-MAX_RECENT_ROUNDS),
+  });
+}
+
+function parseSignedStorageEntry(rawJson: string): {
+  state: StorageState;
+  hasSeal: boolean;
+  sealValid: boolean;
+} | null {
+  try {
+    const parsed: unknown = JSON.parse(rawJson);
+    if (!isPlainObject(parsed)) return null;
+    const migrated = migratePlayerData(parsed);
+    const rawSeal = parsed._integrity;
+    if (typeof rawSeal === 'string' && rawSeal.length > 0) {
+      const canonical = buildStorageIntegrityCanonical(migrated);
+      return {
+        state: migrated,
+        hasSeal: true,
+        sealValid: verifyIntegritySeal(canonical, rawSeal, 'storage'),
+      };
+    }
+    return {
+      state: migrated,
+      hasSeal: false,
+      sealValid: true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Primary backward-compatible loader with localStorage anti-tamper verification.
+ * - Legitimate legacy unsigned saves are seamlessly upgraded and signed on next write.
+ * - If a signed payload is manually edited in DevTools (checksum mismatch), it restores
+ *   the last verified shadow snapshot so forged scores/streaks/reaction times cannot stick.
  */
 export function loadPlayerData(): StorageState {
   if (typeof window === 'undefined') return createDefaultPlayerData();
@@ -542,8 +608,36 @@ export function loadPlayerData(): StorageState {
       saveStorageState(fresh);
       return fresh;
     }
-    const parsed: unknown = JSON.parse(raw);
-    return migratePlayerData(parsed);
+
+    const primary = parseSignedStorageEntry(raw);
+    if (!primary) {
+      const shadowRaw = window.localStorage.getItem(STORAGE_SHADOW_KEY);
+      const shadow = shadowRaw ? parseSignedStorageEntry(shadowRaw) : null;
+      if (shadow && shadow.hasSeal && shadow.sealValid) {
+        return shadow.state;
+      }
+      return createDefaultPlayerData();
+    }
+
+    // Tamper detected on primary storage: restore verified shadow backup if intact
+    if (primary.hasSeal && !primary.sealValid) {
+      const shadowRaw = window.localStorage.getItem(STORAGE_SHADOW_KEY);
+      const shadow = shadowRaw ? parseSignedStorageEntry(shadowRaw) : null;
+      if (shadow && shadow.hasSeal && shadow.sealValid) {
+        saveStorageState(shadow.state);
+        return shadow.state;
+      }
+      // Re-seal sanitized/clamped data if no valid shadow exists
+      saveStorageState(primary.state);
+      return primary.state;
+    }
+
+    // Upgrade legacy unsigned saves to signed + shadowed state transparently
+    if (!primary.hasSeal) {
+      saveStorageState(primary.state);
+    }
+
+    return primary.state;
   } catch {
     // Return safe in-memory defaults without deleting or overwriting the raw storage key
     return createDefaultPlayerData();
@@ -558,43 +652,62 @@ export function loadStorageState(): StorageState {
 export function saveStorageState(state: StorageState): void {
   if (typeof window === 'undefined') return;
   try {
-    const keys = Object.keys(state.dailyHistory).sort();
+    const normalized = migratePlayerData(state);
+    const keys = Object.keys(normalized.dailyHistory).sort();
     const trimmedHistory: Record<string, DailyRecord> = {};
     for (const k of keys.slice(-MAX_DAILY_HISTORY_DAYS)) {
-      trimmedHistory[k] = state.dailyHistory[k];
+      trimmedHistory[k] = normalized.dailyHistory[k];
     }
 
-    const taskKeys = Object.keys(state.dailyTasks ?? {}).sort();
+    const taskKeys = Object.keys(normalized.dailyTasks ?? {}).sort();
     const trimmedTasks: Record<string, string[]> = {};
     for (const k of taskKeys.slice(-MAX_DAILY_HISTORY_DAYS)) {
-      trimmedTasks[k] = state.dailyTasks[k];
+      trimmedTasks[k] = normalized.dailyTasks[k];
     }
+
+    const trimmedState: StorageState = {
+      ...normalized,
+      dailyHistory: trimmedHistory,
+      dailyTasks: trimmedTasks,
+      recentRounds: normalized.recentRounds.slice(-MAX_RECENT_ROUNDS),
+    };
+
+    const integritySeal = computeIntegritySeal(
+      buildStorageIntegrityCanonical(trimmedState),
+      'storage'
+    );
 
     // Re-attach preserved extraStats and unknown top-level fields so future schemas remain intact
     const mergedStatsForDisk: Record<string, GameStats> = {
-      ...(state.extraStats ?? {}),
-      ...state.stats,
+      ...(trimmedState.extraStats ?? {}),
+      ...trimmedState.stats,
     };
 
     const payload: Record<string, unknown> = {
-      ...(state.extraFields ?? {}),
-      schemaVersion: Math.max(CURRENT_SCHEMA_VERSION, state.schemaVersion ?? CURRENT_SCHEMA_VERSION),
+      ...(trimmedState.extraFields ?? {}),
+      schemaVersion: Math.max(
+        CURRENT_SCHEMA_VERSION,
+        trimmedState.schemaVersion ?? CURRENT_SCHEMA_VERSION
+      ),
       version: LEGACY_STORAGE_VERSION,
-      muted: state.muted,
-      vibrationEnabled: state.vibrationEnabled ?? true,
-      language: state.language,
-      playerName: state.playerName,
-      autoAdvance: state.autoAdvance,
-      profile: state.profile,
-      battleRecord: state.battleRecord,
-      examStats: state.examStats ?? createEmptyExamStats(),
+      muted: trimmedState.muted,
+      vibrationEnabled: trimmedState.vibrationEnabled ?? true,
+      language: trimmedState.language,
+      playerName: trimmedState.playerName,
+      autoAdvance: trimmedState.autoAdvance,
+      profile: trimmedState.profile,
+      battleRecord: trimmedState.battleRecord,
+      examStats: trimmedState.examStats ?? createEmptyExamStats(),
       stats: mergedStatsForDisk,
       dailyHistory: trimmedHistory,
       dailyTasks: trimmedTasks,
-      recentRounds: state.recentRounds.slice(-MAX_RECENT_ROUNDS),
+      recentRounds: trimmedState.recentRounds,
+      _integrity: integritySeal,
     };
 
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    const serialized = JSON.stringify(payload);
+    window.localStorage.setItem(STORAGE_KEY, serialized);
+    window.localStorage.setItem(STORAGE_SHADOW_KEY, serialized);
   } catch {
     // Ignore storage quota or private-browsing exceptions
   }
@@ -669,18 +782,20 @@ function summarizeState(state: StorageState, exportedAt: string | null): SaveBac
  */
 export function exportSaveCode(state: StorageState): string {
   const normalized = migratePlayerData(state);
+  const integrity = computeIntegritySeal(buildStorageIntegrityCanonical(normalized), 'savecode');
   const envelope = {
     app: 'lumen',
     schemaVersion: CURRENT_SCHEMA_VERSION,
     exportedAt: new Date().toISOString(),
+    integrity,
     data: normalized,
   };
   return `${SAVE_CODE_PREFIX}${utf8ToBase64(JSON.stringify(envelope))}`;
 }
 
 /**
- * Decodes, validates, and migrates a user-pasted Save Code (either `LUMEN1:...`
- * or raw Lumen JSON) into a safe StorageState without touching existing storage.
+ * Decodes, validates integrity, and migrates a user-pasted Save Code (`LUMEN1:...`
+ * or legacy Lumen JSON) into a safe, clamped StorageState without touching existing storage.
  */
 export function importSaveCode(rawInput: string): ImportSaveResult {
   const trimmed = rawInput.trim();
@@ -715,10 +830,12 @@ export function importSaveCode(rawInput: string): ImportSaveResult {
 
   let candidateData: unknown = null;
   let exportedAt: string | null = null;
+  let expectedSeal: unknown = null;
 
   if (parsed.app === 'lumen' && isPlainObject(parsed.data)) {
     candidateData = parsed.data;
     exportedAt = typeof parsed.exportedAt === 'string' ? parsed.exportedAt : null;
+    expectedSeal = parsed.integrity;
   } else if (
     isPlainObject(parsed.stats) ||
     isPlainObject(parsed.dailyHistory) ||
@@ -726,11 +843,21 @@ export function importSaveCode(rawInput: string): ImportSaveResult {
     isPlainObject(parsed.bestScores)
   ) {
     candidateData = parsed;
+    expectedSeal = parsed._integrity;
   } else {
     return { ok: false, errorCode: 'invalid_format' };
   }
 
   const migrated = migratePlayerData(candidateData);
+
+  // If a signed backup was edited/tampered with, reject immediately
+  if (typeof expectedSeal === 'string' && expectedSeal.length > 0) {
+    const scope = parsed.app === 'lumen' ? 'savecode' : 'storage';
+    if (!verifyIntegritySeal(buildStorageIntegrityCanonical(migrated), expectedSeal, scope)) {
+      return { ok: false, errorCode: 'corrupted' };
+    }
+  }
+
   return {
     ok: true,
     state: migrated,
@@ -784,8 +911,11 @@ export function computeDailyBrainScore(domains: Partial<Record<GameId, DailyDoma
 
 export function recordRoundOutcome(
   currentState: StorageState,
-  metrics: RoundMetrics
+  rawMetrics: RoundMetrics
 ): { nextState: StorageState; comparison: RoundComparison } {
+  // Clamp impossible values (0ms reaction time, negative scores, overflow streaks)
+  const metrics = sanitizeRoundMetrics(rawMetrics) ?? rawMetrics;
+
   const prevStats = currentState.stats[metrics.gameId] ?? createEmptyStats();
   const previousHighScore = prevStats.highScore;
   const previousBestReactionMs = prevStats.bestReactionMs;
@@ -793,7 +923,8 @@ export function recordRoundOutcome(
   const isNewHighScore = metrics.score > previousHighScore && metrics.score > 0;
   const scoreDelta = metrics.score - previousHighScore;
 
-  const hasValidReaction = metrics.avgReactionMs > 0 && metrics.correctCount > 0;
+  const hasValidReaction =
+    metrics.avgReactionMs >= ANTI_CHEAT_BOUNDS.MIN_REACTION_MS && metrics.correctCount > 0;
   const isNewBestReaction =
     hasValidReaction &&
     (previousBestReactionMs === null || metrics.avgReactionMs < previousBestReactionMs);
@@ -803,15 +934,24 @@ export function recordRoundOutcome(
       : null;
 
   const updatedGameStats: GameStats = {
-    highScore: Math.max(prevStats.highScore, metrics.score),
+    highScore: Math.min(
+      ANTI_CHEAT_BOUNDS.MAX_SOLO_ROUND_SCORE,
+      Math.max(prevStats.highScore, metrics.score)
+    ),
     bestReactionMs: hasValidReaction
       ? previousBestReactionMs === null
         ? metrics.avgReactionMs
         : Math.min(previousBestReactionMs, metrics.avgReactionMs)
       : previousBestReactionMs,
-    bestAccuracy: Math.max(prevStats.bestAccuracy, metrics.accuracy),
-    bestStreak: Math.max(prevStats.bestStreak, metrics.maxStreak),
-    maxLevel: Math.max(prevStats.maxLevel, metrics.maxLevel),
+    bestAccuracy: Math.min(100, Math.max(prevStats.bestAccuracy, metrics.accuracy)),
+    bestStreak: Math.min(
+      ANTI_CHEAT_BOUNDS.MAX_SOLO_STREAK,
+      Math.max(prevStats.bestStreak, metrics.maxStreak)
+    ),
+    maxLevel: Math.min(
+      ANTI_CHEAT_BOUNDS.MAX_SOLO_LEVEL,
+      Math.max(prevStats.maxLevel, metrics.maxLevel)
+    ),
     gamesPlayed: prevStats.gamesPlayed + 1,
     lastScore: metrics.score,
   };
@@ -853,9 +993,9 @@ export function recordRoundOutcome(
     ? existingDailyTasks
     : [...existingDailyTasks, metrics.gameId];
 
-  const earnedRoundXp = Math.max(
-    35,
-    Math.round(35 + metrics.score / 45 + metrics.maxStreak * 3)
+  const earnedRoundXp = Math.min(
+    ANTI_CHEAT_BOUNDS.MAX_SINGLE_ROUND_XP,
+    Math.max(35, Math.round(35 + metrics.score / 45 + metrics.maxStreak * 3))
   );
   const currentXp = currentState.profile?.xp ?? 0;
 
@@ -864,7 +1004,7 @@ export function recordRoundOutcome(
     schemaVersion: Math.max(CURRENT_SCHEMA_VERSION, currentState.schemaVersion ?? CURRENT_SCHEMA_VERSION),
     profile: {
       ...currentState.profile,
-      xp: currentXp + earnedRoundXp,
+      xp: Math.min(ANTI_CHEAT_BOUNDS.MAX_PLAYER_XP, currentXp + earnedRoundXp),
     },
     stats: {
       ...currentState.stats,
@@ -901,7 +1041,7 @@ export function recordRoundOutcome(
 }
 
 /**
- * Records a completed 1v1 Mind Battle outcome (Win / Loss / Draw) and awards battle XP.
+ * Records a completed 1v1 Mind Battle outcome (Win / Loss / Draw) and awards bounded battle XP.
  */
 export function recordBattleOutcome(
   currentState: StorageState,
@@ -918,11 +1058,13 @@ export function recordBattleOutcome(
     bestWinStreak: Math.max(prev.bestWinStreak, nextCurrentWinStreak),
   };
 
+  const safeXp = clampInt(xpEarned, 0, ANTI_CHEAT_BOUNDS.MAX_SINGLE_BATTLE_XP, 0);
+
   const nextState: StorageState = {
     ...currentState,
     profile: {
       ...currentState.profile,
-      xp: (currentState.profile?.xp ?? 0) + Math.max(0, Math.round(xpEarned)),
+      xp: Math.min(ANTI_CHEAT_BOUNDS.MAX_PLAYER_XP, (currentState.profile?.xp ?? 0) + safeXp),
     },
     battleRecord: nextRecord,
   };
@@ -932,8 +1074,8 @@ export function recordBattleOutcome(
 }
 
 /**
- * Records a completed Competitive Exam Arena test, updates exam accuracy & best score,
- * and awards XP directly into the Player Profile.
+ * Records a completed Competitive Exam Arena test, clamps scores to valid syllabus bounds,
+ * and awards bounded XP directly into the Player Profile.
  */
 export function recordExamOutcome(
   currentState: StorageState,
@@ -948,26 +1090,29 @@ export function recordExamOutcome(
   }
 ): StorageState {
   const prev = currentState.examStats ?? createEmptyExamStats();
-  const safeScore = Math.max(0, Math.round(result.score * 100) / 100);
-  const safeAccuracy = Math.max(0, Math.min(100, Math.round(result.accuracy)));
+  const safeScore = clampDecimal(result.score, 0, ANTI_CHEAT_BOUNDS.MAX_EXAM_SOLO_SCORE, 0);
+  const safeAccuracy = clampInt(result.accuracy, 0, 100, 0);
+  const safeAnswered = clampInt(result.answeredCount, 0, 100, 0);
+  const safeCorrect = clampInt(result.correctCount, 0, safeAnswered, 0);
+  const safeXp = clampInt(result.xpEarned, 0, ANTI_CHEAT_BOUNDS.MAX_SINGLE_EXAM_XP, 0);
 
   const nextExamStats: ExamStats = {
     testsCompleted: prev.testsCompleted + 1,
-    totalQuestionsAnswered: prev.totalQuestionsAnswered + Math.max(0, Math.round(result.answeredCount)),
-    totalCorrect: prev.totalCorrect + Math.max(0, Math.round(result.correctCount)),
+    totalQuestionsAnswered: prev.totalQuestionsAnswered + safeAnswered,
+    totalCorrect: prev.totalCorrect + safeCorrect,
     bestScore: Math.max(prev.bestScore, safeScore),
     bestAccuracy: Math.max(prev.bestAccuracy, safeAccuracy),
     bestMockScore: result.isFullMock
       ? Math.max(prev.bestMockScore, safeScore)
       : prev.bestMockScore,
-    lastExamId: result.examId,
+    lastExamId: sanitizeDisplayText(result.examId, 'all', 32),
   };
 
   const nextState: StorageState = {
     ...currentState,
     profile: {
       ...currentState.profile,
-      xp: (currentState.profile?.xp ?? 0) + Math.max(0, Math.round(result.xpEarned)),
+      xp: Math.min(ANTI_CHEAT_BOUNDS.MAX_PLAYER_XP, (currentState.profile?.xp ?? 0) + safeXp),
     },
     examStats: nextExamStats,
   };

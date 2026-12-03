@@ -13,6 +13,10 @@ export default defineConfig(() => {
       emptyOutDir: true,
       assetsDir: 'assets',
       sourcemap: false,
+      minify: 'esbuild' as const,
+    },
+    esbuild: {
+      drop: ['console' as const, 'debugger' as const],
     },
     plugins: [
       react(),

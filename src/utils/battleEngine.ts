@@ -1,5 +1,6 @@
 import { Language } from '../types/game';
 import { SeededRandom } from './rng';
+import { secureRandomInt } from './security';
 
 export type BattleRoundKind = 'quick-math' | 'stroop-reflex' | 'pattern-memory' | 'logic';
 export type AIDifficulty = 'easy' | 'medium' | 'hard';
@@ -162,7 +163,7 @@ export const BATTLE_ROUNDS: BattleRoundDef[] = [
 ];
 
 export function generateRoomCode(): string {
-  return String(Math.floor(1000 + Math.random() * 9000));
+  return String(secureRandomInt(1000, 9999));
 }
 
 export function getInitials(name: string): string {

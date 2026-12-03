@@ -14,13 +14,21 @@ import {
   getInitials,
   pickSmartBotProfile,
 } from '../utils/battleEngine';
-import { getAvatarDef } from '../utils/profile';
+import { GAMING_AVATARS, getAvatarDef } from '../utils/profile';
 import { generateSeedCode } from '../utils/rng';
+import {
+  MindBattleAntiCheatTracker,
+  SlidingWindowRateLimiter,
+  createMindBattleTracker,
+  validateMindBattlePeerMessage,
+} from '../utils/security';
 import { soundEngine } from '../utils/sound';
 import { MindBattleArena } from './MindBattleArena';
 import { LobbyTab, MindBattleLobby } from './MindBattleLobby';
 import { MindBattleResult } from './MindBattleResult';
 import { OfflineMultiplayerDialog } from './OfflineMultiplayerDialog';
+
+const VALID_AVATAR_IDS = new Set(GAMING_AVATARS.map((a) => a.id));
 
 export type MindBattleStage = 'lobby' | 'playing' | 'result';
 
@@ -133,6 +141,20 @@ export const MindBattleFlow: React.FC<MindBattleFlowProps> = ({
   const remoteFinalRef = useRef<BattleFinalStats | null>(null);
   const localPlayerRef = useRef<BattlePlayerProfile>(localPlayer);
   const langRef = useRef(lang);
+  // Anti-hijack room lock, anti-spoofing tracker, and matchmaking/message rate limiters
+  const roomLockedRef = useRef<boolean>(false);
+  const antiCheatRef = useRef<MindBattleAntiCheatTracker>(createMindBattleTracker());
+  const inboundLimiterRef = useRef<SlidingWindowRateLimiter>(
+    new SlidingWindowRateLimiter(18, 3000)
+  );
+  const roomActionLimiterRef = useRef<SlidingWindowRateLimiter>(
+    new SlidingWindowRateLimiter(6, 30_000, 1200)
+  );
+  const rematchStatusRef = useRef(rematchStatus);
+
+  useEffect(() => {
+    rematchStatusRef.current = rematchStatus;
+  }, [rematchStatus]);
 
   useEffect(() => {
     langRef.current = lang;
@@ -182,6 +204,9 @@ export const MindBattleFlow: React.FC<MindBattleFlowProps> = ({
       }
       peerRef.current = null;
     }
+    roomLockedRef.current = false;
+    antiCheatRef.current = createMindBattleTracker();
+    inboundLimiterRef.current.reset();
     setP2pConnected(false);
   }, []);
 
@@ -250,8 +275,12 @@ export const MindBattleFlow: React.FC<MindBattleFlowProps> = ({
       roomCode?: string
     ) => {
       connRef.current = conn;
+      roomLockedRef.current = true;
+      antiCheatRef.current = createMindBattleTracker();
+      inboundLimiterRef.current.reset();
 
       conn.on('open', () => {
+        if (connRef.current !== conn) return;
         if (joinTimeoutRef.current !== null) {
           window.clearTimeout(joinTimeoutRef.current);
           joinTimeoutRef.current = null;
@@ -273,19 +302,32 @@ export const MindBattleFlow: React.FC<MindBattleFlowProps> = ({
       });
 
       conn.on('data', (raw) => {
-        const msg = raw as BattlePeerMessage;
-        if (!msg || typeof msg !== 'object' || !('type' in msg)) return;
+        // Ignore messages from stale or unauthorized connections
+        if (connRef.current !== conn) return;
+
+        // Inbound flood protection (sliding window)
+        if (!inboundLimiterRef.current.tryConsume().allowed) {
+          return;
+        }
+
+        // Strict schema, role authorization, URL sanitization, and monotonic anti-spoofing bounds
+        const msg = validateMindBattlePeerMessage(
+          raw,
+          role,
+          antiCheatRef.current,
+          VALID_AVATAR_IDS
+        );
+        if (!msg) return;
 
         switch (msg.type) {
           case 'HELLO': {
-            if (role !== 'host') return;
             quickResolvedRef.current = true;
             clearTimers();
 
             const oppProfile: BattlePlayerProfile = {
-              name: msg.name || 'Challenger',
-              initials: getInitials(msg.name || 'Challenger'),
-              accentHex: msg.accentHex || '#FB7185',
+              name: msg.name,
+              initials: getInitials(msg.name),
+              accentHex: msg.accentHex,
               avatarId: msg.avatarId || 'prism-falcon',
               photoUrl: msg.photoUrl ?? null,
               rankLabel: msg.rankLabel || (langRef.current === 'bn' ? 'প্রতিদ্বন্দ্বী' : 'Challenger'),
@@ -325,9 +367,9 @@ export const MindBattleFlow: React.FC<MindBattleFlowProps> = ({
             clearTimers();
 
             const oppProfile: BattlePlayerProfile = {
-              name: msg.hostName || 'Host',
-              initials: getInitials(msg.hostName || 'Host'),
-              accentHex: msg.hostAccent || '#FB7185',
+              name: msg.hostName,
+              initials: getInitials(msg.hostName),
+              accentHex: msg.hostAccent,
               avatarId: msg.hostAvatarId || 'cyber-fox',
               photoUrl: msg.hostPhotoUrl ?? null,
               rankLabel: msg.hostRank || (langRef.current === 'bn' ? 'প্রতিদ্বন্দ্বী' : 'Challenger'),
@@ -379,6 +421,8 @@ export const MindBattleFlow: React.FC<MindBattleFlowProps> = ({
           }
 
           case 'REMATCH_ACCEPT': {
+            // Only honor REMATCH_ACCEPT if we actually requested a rematch
+            if (rematchStatusRef.current !== 'waiting') return;
             remoteFinalRef.current = null;
             setRemoteOpponentState(EMPTY_OPPONENT_LIVE);
             setPlayerFinalStats(EMPTY_FINAL_STATS);
@@ -394,11 +438,15 @@ export const MindBattleFlow: React.FC<MindBattleFlowProps> = ({
       });
 
       conn.on('close', () => {
-        setP2pConnected(false);
+        if (connRef.current === conn) {
+          setP2pConnected(false);
+        }
       });
 
       conn.on('error', () => {
-        setP2pConnected(false);
+        if (connRef.current === conn) {
+          setP2pConnected(false);
+        }
       });
     },
     [clearTimers, launchBattle, sendPeerMessage]
@@ -465,7 +513,7 @@ export const MindBattleFlow: React.FC<MindBattleFlowProps> = ({
         peerRef.current = slotPeer;
 
         slotPeer.on('connection', (incomingConn) => {
-          if (quickResolvedRef.current) {
+          if (quickResolvedRef.current || roomLockedRef.current) {
             incomingConn.close();
             return;
           }
@@ -517,6 +565,19 @@ export const MindBattleFlow: React.FC<MindBattleFlowProps> = ({
         return;
       }
 
+      const limitCheck = roomActionLimiterRef.current.tryConsume();
+      if (!limitCheck.allowed) {
+        soundEngine.playWrong();
+        const waitSec = Math.max(1, Math.ceil(limitCheck.retryAfterMs / 1000));
+        setFriendStatus('error');
+        setFriendError(
+          langRef.current === 'bn'
+            ? `অনেক দ্রুত চেষ্টা করা হয়েছে। ${waitSec} সেকেন্ড পর আবার চেষ্টা করুন।`
+            : `Too many room requests. Please wait ${waitSec}s and try again.`
+        );
+        return;
+      }
+
       clearTimers();
       destroyPeer();
       buildLocalProfile(cleanName);
@@ -540,6 +601,15 @@ export const MindBattleFlow: React.FC<MindBattleFlowProps> = ({
           });
 
           peer.on('connection', (conn) => {
+            // Lock active room so a 3rd party guessing the 4-digit code cannot hijack an ongoing battle
+            if (roomLockedRef.current) {
+              try {
+                conn.close();
+              } catch {
+                // Ignore close error
+              }
+              return;
+            }
             wireConnectionHandlers(conn, 'host', 'friend-p2p', code);
           });
 
@@ -583,6 +653,19 @@ export const MindBattleFlow: React.FC<MindBattleFlowProps> = ({
         soundEngine.playWrong();
         setPendingOfflineName(cleanName);
         setOfflineDialogOpen(true);
+        return;
+      }
+
+      const limitCheck = roomActionLimiterRef.current.tryConsume();
+      if (!limitCheck.allowed) {
+        soundEngine.playWrong();
+        const waitSec = Math.max(1, Math.ceil(limitCheck.retryAfterMs / 1000));
+        setFriendStatus('error');
+        setFriendError(
+          langRef.current === 'bn'
+            ? `অনেকবার কোড চেষ্টা করা হয়েছে। ${waitSec} সেকেন্ড অপেক্ষা করুন।`
+            : `Too many join attempts. Please wait ${waitSec}s before trying again.`
+        );
         return;
       }
 
@@ -718,6 +801,11 @@ export const MindBattleFlow: React.FC<MindBattleFlowProps> = ({
   const handleAcceptRematch = useCallback(() => {
     soundEngine.playLevelUp();
     const nextSeed = generateSeedCode();
+    antiCheatRef.current.score = 0;
+    antiCheatRef.current.correctCount = 0;
+    antiCheatRef.current.wrongCount = 0;
+    antiCheatRef.current.maxStreak = 0;
+    antiCheatRef.current.finished = false;
     sendPeerMessage({ type: 'REMATCH_ACCEPT', seed: nextSeed });
     launchBattle(mode, nextSeed, opponent, activeRoomCode);
   }, [activeRoomCode, launchBattle, mode, opponent, sendPeerMessage]);

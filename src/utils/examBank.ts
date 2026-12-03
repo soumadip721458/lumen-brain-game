@@ -1,5 +1,13 @@
 import { ExamStats, Language } from '../types/game';
 import { SeededRandom, generateSeedCode } from './rng';
+import {
+  ANTI_CHEAT_BOUNDS,
+  clampDecimal,
+  clampInt,
+  computeIntegritySeal,
+  sanitizeDisplayText,
+  verifyIntegritySeal,
+} from './security';
 
 export type ExamTargetId = 'all' | 'ssc-gd' | 'agniveer-gd' | 'kp' | 'wbp';
 export type ExamSubjectId = 'all' | 'gk' | 'math' | 'reasoning' | 'science';
@@ -3625,12 +3633,22 @@ export function buildExamChallengeUrl(payload: ExamChallengePayload): string {
       ? `${window.location.origin}${window.location.pathname}`
       : '';
   const examCode = getExamTargetDef(payload.examId).shortCode;
+  const seed = payload.seed.trim().toUpperCase().slice(0, 12) || generateSeedCode();
+  const player = sanitizeDisplayText(payload.challengerName, 'Aspirant', 22);
+  const score = clampDecimal(payload.targetScore, 0, ANTI_CHEAT_BOUNDS.MAX_EXAM_SOLO_SCORE, 0);
+  const acc = clampInt(payload.targetAccuracy, 0, 100, 0);
+  const modeCode = payload.mode === 'mock' ? 'm' : 's';
+
+  const canonical = `${examCode}|${modeCode}|${payload.subjectId}|${seed}|${player}|${score}|${acc}|${payload.negativeMarking ? 1 : 0}`;
+  const sig = computeIntegritySeal(canonical, 'exam-ch');
+
   const params = new URLSearchParams();
   params.set('ex', examCode);
-  params.set('em', payload.mode === 'mock' ? 'm' : 's');
-  params.set('es', payload.seed.trim().toUpperCase().slice(0, 12) || generateSeedCode());
-  params.set('ep', payload.challengerName.trim().slice(0, 22) || 'Aspirant');
-  params.set('esc', `${payload.targetScore},${payload.targetAccuracy}`);
+  params.set('em', modeCode);
+  params.set('es', seed);
+  params.set('ep', player);
+  params.set('esc', `${score},${acc}`);
+  params.set('esig', sig);
   if (payload.subjectId !== 'all') {
     params.set('esub', payload.subjectId);
   }
@@ -3685,22 +3703,33 @@ export function parseExamChallengeFromQuery(search: string): ExamChallengePayloa
           : EXAM_MODE_CONFIG[mode].defaultNegativeMarking;
 
     const [scoreStr, accStr] = (params.get('esc') || '0,0').split(',');
-    const targetScore = Number.parseFloat(scoreStr);
-    const targetAccuracy = Number.parseInt(accStr || '0', 10);
+    const maxMarks =
+      EXAM_MODE_CONFIG[mode].questionCount * EXAM_MODE_CONFIG[mode].marksPerCorrect;
+    const targetScore = clampDecimal(Number.parseFloat(scoreStr), 0, maxMarks, 0);
+    const targetAccuracy = clampInt(Number.parseInt(accStr || '0', 10), 0, 100, 0);
+    const cleanSeed = seed.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+    if (cleanSeed.length < 4) return null;
+    const challengerName = sanitizeDisplayText(params.get('ep'), 'Friend', 22);
+
+    // Reject tampered signed challenge links
+    const sig = params.get('esig');
+    if (sig) {
+      const modeCode = mode === 'mock' ? 'm' : 's';
+      const canonical = `${exCode.toLowerCase()}|${modeCode}|${subjectId}|${cleanSeed}|${challengerName}|${targetScore}|${targetAccuracy}|${negativeMarking ? 1 : 0}`;
+      if (!verifyIntegritySeal(canonical, sig, 'exam-ch')) {
+        return null;
+      }
+    }
 
     return {
       examId,
       subjectId,
       mode,
       negativeMarking,
-      seed: seed.trim().toUpperCase().slice(0, 12),
-      challengerName: (params.get('ep') || 'Friend').trim().slice(0, 22) || 'Friend',
-      targetScore: Number.isFinite(targetScore)
-        ? Math.max(0, Math.round(targetScore * 100) / 100)
-        : 0,
-      targetAccuracy: Number.isFinite(targetAccuracy)
-        ? Math.max(0, Math.min(100, targetAccuracy))
-        : 0,
+      seed: cleanSeed,
+      challengerName,
+      targetScore,
+      targetAccuracy,
     };
   } catch {
     return null;
@@ -3747,14 +3776,29 @@ export function buildExamRoomWhatsAppUrl(
 export function buildExamBattleSeedUrl(payload: ExamBattleSeedPayload): string {
   if (typeof window === 'undefined') return '';
   const base = `${window.location.origin}${window.location.pathname}`;
-  const params = new URLSearchParams();
-  params.set('exb', getExamTargetDef(payload.examId).shortCode);
-  params.set('es', payload.seed.trim().toUpperCase().slice(0, 12));
-  params.set('ep', payload.challengerName.trim().slice(0, 22) || 'Challenger');
-  params.set(
-    'ebd',
-    `${Math.round(payload.challengerScore)},${payload.challengerCorrect},${payload.challengerAccuracy},${payload.challengerSpeedBonus},${payload.challengerTimeSec},${payload.examLevel}`
+  const examCode = getExamTargetDef(payload.examId).shortCode;
+  const seed = payload.seed.trim().toUpperCase().slice(0, 12);
+  const player = sanitizeDisplayText(payload.challengerName, 'Challenger', 22);
+  const correct = clampInt(payload.challengerCorrect, 0, EXAM_BATTLE_QUESTION_COUNT, 0);
+  const speedBonus = clampInt(
+    payload.challengerSpeedBonus,
+    0,
+    correct * ANTI_CHEAT_BOUNDS.MAX_EXAM_BATTLE_SPEED_BONUS_PER_Q,
+    0
   );
+  const score = clampInt(payload.challengerScore, 0, correct * 100 + speedBonus, 0);
+  const accuracy = clampInt(payload.challengerAccuracy, 0, 100, 0);
+  const timeSec = clampInt(payload.challengerTimeSec, 1, ANTI_CHEAT_BOUNDS.MAX_EXAM_BATTLE_DURATION_SEC, 1);
+  const level = clampInt(payload.examLevel, 1, 20, 1);
+  const ebd = `${score},${correct},${accuracy},${speedBonus},${timeSec},${level}`;
+  const sig = computeIntegritySeal(`${examCode}|${payload.subjectId}|${seed}|${player}|${ebd}`, 'exam-battle');
+
+  const params = new URLSearchParams();
+  params.set('exb', examCode);
+  params.set('es', seed);
+  params.set('ep', player);
+  params.set('ebd', ebd);
+  params.set('esig', sig);
   if (payload.subjectId !== 'all') {
     params.set('esub', payload.subjectId);
   }
@@ -3794,17 +3838,41 @@ export function parseExamBattleSeedFromQuery(search: string): ExamBattleSeedPayl
     const parts = ebd.split(',').map((n) => Number.parseInt(n, 10));
     if (parts.length < 5 || parts.some((n) => !Number.isFinite(n) || n < 0)) return null;
 
+    const cleanSeed = seed.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+    if (cleanSeed.length < 4) return null;
+    const challengerName = sanitizeDisplayText(params.get('ep'), 'Friend', 22);
+
+    const correct = clampInt(parts[1], 0, EXAM_BATTLE_QUESTION_COUNT, 0);
+    const speedBonus = clampInt(
+      parts[3],
+      0,
+      correct * ANTI_CHEAT_BOUNDS.MAX_EXAM_BATTLE_SPEED_BONUS_PER_Q,
+      0
+    );
+    const score = clampInt(parts[0], 0, correct * 100 + speedBonus, 0);
+    const accuracy = clampInt(parts[2], 0, 100, 0);
+    const timeSec = clampInt(parts[4], 1, ANTI_CHEAT_BOUNDS.MAX_EXAM_BATTLE_DURATION_SEC, 1);
+    const examLevel = clampInt(parts[5], 1, 20, 1);
+
+    const sig = params.get('esig');
+    if (sig) {
+      const canonical = `${exb.toLowerCase()}|${subjectId}|${cleanSeed}|${challengerName}|${score},${correct},${accuracy},${speedBonus},${timeSec},${examLevel}`;
+      if (!verifyIntegritySeal(canonical, sig, 'exam-battle')) {
+        return null;
+      }
+    }
+
     return {
       examId,
       subjectId,
-      examLevel: Number.isFinite(parts[5]) && parts[5] >= 1 ? parts[5] : 1,
-      seed: seed.trim().toUpperCase().slice(0, 12),
-      challengerName: (params.get('ep') || 'Friend').trim().slice(0, 22) || 'Friend',
-      challengerScore: parts[0],
-      challengerCorrect: Math.min(10, parts[1]),
-      challengerAccuracy: Math.min(100, parts[2]),
-      challengerSpeedBonus: parts[3],
-      challengerTimeSec: parts[4],
+      examLevel,
+      seed: cleanSeed,
+      challengerName,
+      challengerScore: score,
+      challengerCorrect: correct,
+      challengerAccuracy: accuracy,
+      challengerSpeedBonus: speedBonus,
+      challengerTimeSec: timeSec,
     };
   } catch {
     return null;
