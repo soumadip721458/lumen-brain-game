@@ -3,24 +3,25 @@ import { Analytics } from '@vercel/analytics/react';
 import App from './App.tsx';
 import './index.css';
 
-// Capture beforeinstallprompt as early as possible so React components never miss it
-if (typeof window !== 'undefined') {
-  window.addEventListener('beforeinstallprompt', (e) => {
-    e.preventDefault();
-    (window as unknown as { __lumenDeferredInstallPrompt?: Event }).__lumenDeferredInstallPrompt = e;
-    window.dispatchEvent(new Event('lumen-pwa-prompt-ready'));
-  });
-}
+const isNativeBundledOrigin =
+  typeof window !== 'undefined' &&
+  (window.location.protocol === 'file:' ||
+    window.location.protocol === 'capacitor:' ||
+    window.location.hostname === 'localhost');
 
 createRoot(document.getElementById('root')!).render(
   <>
     <App />
-    <Analytics />
+    {!isNativeBundledOrigin && <Analytics />}
   </>
 );
 
-// Register Network-First PWA Service Worker so returning players always get the latest deployment
-if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+// Register offline cache Service Worker only on HTTP(S) web origins (skip file:// or capacitor://)
+if (
+  typeof window !== 'undefined' &&
+  'serviceWorker' in navigator &&
+  (window.location.protocol === 'https:' || window.location.protocol === 'http:')
+) {
   window.addEventListener('load', () => {
     const hadController = Boolean(navigator.serviceWorker.controller);
     let refreshing = false;
@@ -32,19 +33,14 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
     });
 
     navigator.serviceWorker
-      .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+      .register('./sw.js', { scope: './', updateViaCache: 'none' })
       .then((registration) => {
-        // Proactively check for fresh updates when a returning user focuses the app
         document.addEventListener('visibilitychange', () => {
           if (document.visibilityState === 'visible') {
-            registration.update().catch(() => {
-              // Ignore transient offline update check errors
-            });
+            registration.update().catch(() => {});
           }
         });
       })
-      .catch(() => {
-        // Ignore registration errors in restricted sandboxed preview contexts
-      });
+      .catch(() => {});
   });
 }

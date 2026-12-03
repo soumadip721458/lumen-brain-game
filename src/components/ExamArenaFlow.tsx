@@ -62,6 +62,7 @@ import {
 import { generateSeedCode } from '../utils/rng';
 import { soundEngine } from '../utils/sound';
 import { LanguageToggle } from './LanguageToggle';
+import { OfflineMultiplayerDialog } from './OfflineMultiplayerDialog';
 
 export type ExamArenaStage = 'lobby' | 'playing' | 'result';
 type LobbyModeTab = 'solo' | 'battle';
@@ -85,6 +86,7 @@ interface ExamArenaFlowProps {
     examId: ExamTargetId;
     isFullMock: boolean;
   }) => void;
+  onOpenMindBattle?: () => void;
   onExitHome: () => void;
 }
 
@@ -134,12 +136,14 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
   onToggleMute,
   onStageChange,
   onCompleteExam,
+  onOpenMindBattle,
   onExitHome,
 }) => {
   const { lang } = useLanguage();
   const isBn = lang === 'bn';
 
   const [stage, setStage] = useState<ExamArenaStage>('lobby');
+  const [offlineDialogOpen, setOfflineDialogOpen] = useState<boolean>(false);
   const [lobbyTab, setLobbyTab] = useState<LobbyModeTab>(() =>
     initialRoomCode || initialBattleSeed ? 'battle' : 'solo'
   );
@@ -526,6 +530,11 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
   );
 
   const handleCreateExamRoom = useCallback(() => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      soundEngine.playWrong();
+      setOfflineDialogOpen(true);
+      return;
+    }
     soundEngine.playTap();
     destroyPeer();
     setRoomError(null);
@@ -584,6 +593,12 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
     (codeOverride?: string) => {
       const cleanCode = (codeOverride ?? joinCodeInput).replace(/\D/g, '').slice(0, 4);
       if (cleanCode.length !== 4) return;
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        soundEngine.playWrong();
+        setOfflineDialogOpen(true);
+        return;
+      }
 
       soundEngine.playTap();
       destroyPeer();
@@ -1175,8 +1190,8 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
    * ============================================================================ */
   if (stage === 'lobby') {
     return (
-      <div className="min-h-full w-full bg-[#080C14] text-slate-100">
-        <div className="mx-auto flex w-full max-w-5xl flex-col px-4 pt-5 pb-28 sm:px-8 sm:pt-8">
+      <div className="min-h-[100dvh] w-full overflow-x-hidden bg-[#080C14] text-slate-100 pt-safe">
+        <div className="mx-auto flex w-full max-w-5xl flex-col px-4 pt-4 pb-nav-safe sm:px-8 sm:pt-7">
           {/* Header Row */}
           <header className="flex flex-wrap items-center justify-between gap-3">
             <button
@@ -1802,6 +1817,17 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
             </section>
           )}
         </div>
+        {offlineDialogOpen && (
+          <OfflineMultiplayerDialog
+            onClose={() => setOfflineDialogOpen(false)}
+            onPlayOfflineMock={() => {
+              setLobbyTab('solo');
+              handleStartSoloExam();
+            }}
+            onPlayAIBattle={onOpenMindBattle}
+            onPlaySoloDrills={handleExitAll}
+          />
+        )}
       </div>
     );
   }
@@ -1824,8 +1850,8 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
       (activeRunKind === 'battle-seed' && incomingBattleSeed !== null);
 
     return (
-      <div className="min-h-full w-full bg-[#080C14] text-slate-100 touch-manipulation overscroll-y-none select-none">
-        <div className="mx-auto flex w-full max-w-3xl flex-col px-4 pt-4 pb-16 sm:px-6 sm:pt-6">
+      <div className="min-h-[100dvh] w-full overflow-x-hidden bg-[#080C14] text-slate-100 pt-safe pb-safe touch-manipulation overscroll-y-none select-none">
+        <div className="mx-auto flex w-full max-w-3xl flex-col px-4 pt-4 pb-12 sm:px-6 sm:pt-6">
           {/* Top Exam HUD */}
           <header className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex items-center gap-2">
@@ -2148,8 +2174,8 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
     !isBattleRun && activeChallenge !== null && liveSoloSummary.score === activeChallenge.targetScore;
 
   return (
-    <div className="min-h-full w-full bg-[#080C14] text-slate-100">
-      <div className="mx-auto flex w-full max-w-4xl flex-col px-4 pt-5 pb-28 sm:px-8 sm:pt-8">
+    <div className="min-h-[100dvh] w-full overflow-x-hidden bg-[#080C14] text-slate-100 pt-safe">
+      <div className="mx-auto flex w-full max-w-4xl flex-col px-4 pt-4 pb-nav-safe sm:px-8 sm:pt-7">
         {/* Top Row */}
         <header className="flex flex-wrap items-center justify-between gap-3">
           <button

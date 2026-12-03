@@ -116,8 +116,8 @@ export const MindBattleLobby: React.FC<MindBattleLobbyProps> = ({
   };
 
   return (
-    <div className="min-h-full w-full bg-[#080C14]">
-      <div className="mx-auto max-w-3xl px-5 pt-6 pb-28 sm:px-8 sm:pt-8">
+    <div className="min-h-[100dvh] w-full overflow-x-hidden bg-[#080C14] pt-safe">
+      <div className="mx-auto max-w-3xl px-4 pt-5 pb-nav-safe sm:px-8 sm:pt-7">
         {/* Top Utility Row */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button

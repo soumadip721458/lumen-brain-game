@@ -2,84 +2,37 @@
 <html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
     <title>Lumen — Brain Training &amp; 1v1 Mind Battle</title>
     <meta
       name="description"
       content="Sharpen your memory, focus, and math speed in English &amp; বাংলা. Challenge friends to a 1v1 mind battle!"
     />
 
-    <!-- Open Graph / WhatsApp & Social Share Meta Tags -->
-    <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="Lumen" />
-    <meta property="og:title" content="Lumen — Brain Training &amp; 1v1 Mind Battle" />
-    <meta
-      property="og:description"
-      content="Sharpen your memory, focus, and math speed in English &amp; বাংলা. Challenge friends to a 1v1 mind battle!"
-    />
-    <meta property="og:locale" content="en_US" />
-    <meta property="og:locale:alternate" content="bn_BD" />
-
-    <!-- Twitter / X Social Card -->
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Lumen — Brain Training &amp; 1v1 Mind Battle" />
-    <meta
-      name="twitter:description"
-      content="Sharpen your memory, focus, and math speed in English &amp; বাংলা. Challenge friends to a 1v1 mind battle!"
-    />
-
-    <!-- PWA Manifest, Mobile App Appearance & Native Icons -->
-    <link rel="manifest" href="/manifest.json" />
-    <meta name="theme-color" content="#06b6d4" />
+    <!-- Native Mobile App Appearance & Icons (relative paths for Capacitor offline bundling) -->
+    <link rel="manifest" href="./manifest.json" />
+    <meta name="theme-color" content="#080C14" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Lumen" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <meta name="format-detection" content="telephone=no" />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./pwa-192x192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
 
-    <!-- Structured Data (Schema.org WebApplication) -->
-    <script type="application/ld+json">
-      {
-        "@context": "https://schema.org",
-        "@type": "WebApplication",
-        "name": "Lumen — Brain Training & 1v1 Mind Battle",
-        "applicationCategory": "GameApplication",
-        "operatingSystem": "All",
-        "inLanguage": ["en", "bn"],
-        "description": "Sharpen your memory, focus, and math speed in English & বাংলা. Challenge friends to a 1v1 mind battle!",
-        "offers": {
-          "@type": "Offer",
-          "price": "0",
-          "priceCurrency": "USD"
-        }
-      }
-    </script>
-
+    <!-- Optional online typography enhancement with seamless offline system fallbacks -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
       rel="stylesheet"
     />
-
-    <!-- =======================================================================
-         AD MONETIZATION HEAD SCRIPTS (Adsterra / Monetag / Google AdSense)
-         Paste your global network verification meta tags or head scripts below.
-         For bottom banner units (#ad-banner-slot), paste tags in:
-         src/components/AdSlot.tsx
-         ======================================================================= -->
-
-    <!-- PASTE GOOGLE ADSENSE / SITE VERIFICATION SCRIPT HERE -->
-    <!-- Example (Google AdSense):
-    <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-XXXXXXXXXXXXXXXX" crossorigin="anonymous"></script>
-    -->
-
-    <!-- PASTE POPUNDER / SOCIAL BAR AD SCRIPT HERE -->
-    <script data-cfasync="false" src="https://bicea.org/14/87a215599516d4de8b001b18a01fbd5b"></script>
   </head>
-  <body class="bg-[#080C14] text-[#F1F5F9] antialiased selection:bg-cyan-400/25 selection:text-cyan-200">
+  <body class="bg-[#080C14] text-[#F1F5F9] antialiased overflow-x-hidden">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

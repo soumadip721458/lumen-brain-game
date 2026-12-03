@@ -296,8 +296,8 @@ export const SummaryModal: React.FC<SummaryModalProps> = ({
   })();
 
   return (
-    <div className="flex min-h-full w-full items-center justify-center px-4 pt-6 pb-24 sm:px-6 sm:pt-10 sm:pb-24">
-      <div className="animate-lumen-enter w-full max-w-2xl rounded-2xl border border-slate-800/90 bg-[#0E1524] p-6 sm:p-8">
+    <div className="flex min-h-[100dvh] w-full overflow-x-hidden items-center justify-center px-4 pt-safe pb-nav-safe sm:px-6">
+      <div className="animate-lumen-enter mt-6 w-full max-w-2xl rounded-2xl border border-slate-800/90 bg-[#0E1524] p-6 sm:mt-10 sm:p-8">
         {/* Header */}
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-800/80 pb-6">
           <div>

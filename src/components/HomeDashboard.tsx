@@ -12,8 +12,8 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import neuralBackdropUrl from '../assets/images/lumen_neural_backdrop_1795888928730.jpg';
 import { useLanguage } from '../context/LanguageContext';
-import { usePWAInstall } from '../hooks/usePWAInstall';
 import {
   AccentTone,
   DailyRecord,
@@ -28,9 +28,7 @@ import { getLocalizedGame, getLocalizedRankTitle } from '../utils/i18n';
 import { PlayerLevelInfo } from '../utils/profile';
 import { GameGlyph, LumenHeroLockup } from './BrandMark';
 import { LanguageToggle } from './LanguageToggle';
-import { LegalModalPage } from './LegalModal';
 import { PlayerAvatar } from './PlayerAvatar';
-import { PWAInstallHeaderButton } from './PWAInstallHeaderButton';
 
 interface HomeDashboardProps {
   stats: Record<GameId, GameStats>;
@@ -52,10 +50,7 @@ interface HomeDashboardProps {
   onOpenProfileModal: () => void;
   onOpenProfile: () => void;
   onOpenHelp: (gameId: GameId) => void;
-  onOpenLegal: (page: LegalModalPage) => void;
 }
-
-const BACKDROP_URL = '/src/assets/images/lumen_neural_backdrop_1795888928730.jpg';
 
 const ACCENT_STYLES: Record<
   AccentTone,
@@ -122,11 +117,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   onOpenProfileModal,
   onOpenProfile,
   onOpenHelp,
-  onOpenLegal,
 }) => {
   const { lang } = useLanguage();
   const isBn = lang === 'bn';
-  const { isStandaloneApp } = usePWAInstall();
   const [backdropFailed, setBackdropFailed] = useState(false);
 
   const completedTodayCount = GAME_LIST.filter((g) => Boolean(todayRecord.domains[g.id])).length;
@@ -137,13 +130,14 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const totalSessions = GAME_LIST.reduce((sum, g) => sum + stats[g.id].gamesPlayed, 0);
 
   return (
-    <div className="relative flex min-h-full w-full flex-col overflow-x-hidden bg-[#080C14]">
+    <div className="relative flex min-h-[100dvh] w-full flex-col overflow-x-hidden bg-[#080C14]">
       {/* Atmospheric Key-Art Backdrop with Zero-Broken-Image fallback */}
       <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
         {!backdropFailed ? (
           <img
-            src={BACKDROP_URL}
+            src={neuralBackdropUrl}
             alt=""
+            draggable={false}
             referrerPolicy="no-referrer"
             onError={() => setBackdropFailed(true)}
             className="h-full w-full object-cover object-right-top opacity-45"
@@ -168,16 +162,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         />
       </div>
 
-      {/* Main Centered Shell (extra bottom padding clears the fixed 60px AdBannerSlot) */}
-      <div className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 flex-col justify-between px-5 pt-6 pb-24 sm:px-8 sm:pt-8 sm:pb-24 lg:px-10 lg:pt-10 lg:pb-24">
-        {/* Minimal Utility Header Row */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Native-Style Sticky Top App Bar with Android Safe-Area Top Support */}
+      <header className="sticky top-0 z-30 w-full border-b border-slate-800/80 bg-[#080C14]/92 backdrop-blur-md pt-safe">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-4 sm:h-16 sm:px-8 lg:px-10">
           <LumenHeroLockup />
 
-          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
-            {!isStandaloneApp && <PWAInstallHeaderButton />}
-
-            <LanguageToggle />
+          <div className="flex items-center gap-1.5 sm:gap-2.5">
+            <LanguageToggle compact />
 
             <button
               type="button"
@@ -190,33 +181,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               <span className="font-mono-tabular">
                 {localizedRank} · {brainIndex}
               </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenProfileModal}
-              aria-label={isBn ? 'প্লেয়ার প্রোফাইল খুলুন' : 'Open Player Profile'}
-              className="flex h-11 items-center gap-2.5 rounded-xl border border-cyan-400/40 bg-[#0E1524]/95 pr-3 pl-1.5 text-left transition-colors duration-150 hover:border-cyan-400/75 hover:bg-[#131E33] whitespace-nowrap shrink-0"
-            >
-              <PlayerAvatar
-                avatarId={playerProfile.avatarId}
-                photoUrl={playerProfile.photoUrl}
-                frameId={playerProfile.equippedFrameId}
-                name={playerName}
-                provider={playerProfile.provider}
-                size="xs"
-                showProviderBadge
-              />
-              <div className="min-w-0 leading-tight">
-                <div className="max-w-[110px] truncate text-xs font-bold text-slate-100 sm:max-w-[140px]">
-                  {playerName}
-                </div>
-                <div className="font-mono-tabular text-[10px] font-semibold text-cyan-300">
-                  {isBn
-                    ? `লেভেল ${playerLevelInfo.level} · ${playerLevelInfo.rankLabelBn}`
-                    : `Lv ${playerLevelInfo.level} · ${playerLevelInfo.rankLabelEn}`}
-                </div>
-              </div>
             </button>
 
             <div className="flex h-11 items-center rounded-xl border border-slate-800/90 bg-[#0E1524]/90 p-0.5 shrink-0">
@@ -241,18 +205,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       ? 'শব্দ চালু'
                       : 'Sound On'
                 }
-                className="flex h-full items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-slate-300 transition-colors duration-150 hover:bg-slate-800/70 hover:text-white whitespace-nowrap"
+                className="flex h-full min-w-[40px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium text-slate-300 transition-colors duration-150 hover:bg-slate-800/70 hover:text-white whitespace-nowrap"
               >
                 {muted ? (
-                  <>
-                    <VolumeX className="h-4 w-4 text-slate-500" />
-                    <span className="hidden lg:inline">{isBn ? 'শব্দ বন্ধ' : 'Sound Off'}</span>
-                  </>
+                  <VolumeX className="h-4 w-4 text-slate-500" />
                 ) : (
-                  <>
-                    <Volume2 className="h-4 w-4 text-cyan-300" />
-                    <span className="hidden lg:inline">{isBn ? 'শব্দ চালু' : 'Sound On'}</span>
-                  </>
+                  <Volume2 className="h-4 w-4 text-cyan-300" />
                 )}
               </button>
 
@@ -279,43 +237,67 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       ? 'ভাইব্রেশন বন্ধ'
                       : 'Vibration Off'
                 }
-                className="flex h-full items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-slate-300 transition-colors duration-150 hover:bg-slate-800/70 hover:text-white whitespace-nowrap"
+                className="flex h-full min-w-[40px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium text-slate-300 transition-colors duration-150 hover:bg-slate-800/70 hover:text-white whitespace-nowrap"
               >
                 {vibrationEnabled ? (
-                  <>
-                    <Vibrate className="h-4 w-4 text-emerald-300" />
-                    <span className="hidden xl:inline">{isBn ? 'ভাইব্রেশন' : 'Haptics'}</span>
-                  </>
+                  <Vibrate className="h-4 w-4 text-emerald-300" />
                 ) : (
-                  <>
-                    <VibrateOff className="h-4 w-4 text-slate-500" />
-                    <span className="hidden xl:inline">{isBn ? 'বন্ধ' : 'Off'}</span>
-                  </>
+                  <VibrateOff className="h-4 w-4 text-slate-500" />
                 )}
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={onOpenProfileModal}
+              aria-label={isBn ? 'প্লেয়ার প্রোফাইল খুলুন' : 'Open Player Profile'}
+              className="flex h-11 items-center gap-2 rounded-xl border border-cyan-400/40 bg-[#0E1524]/95 pr-2.5 pl-1.5 text-left transition-colors duration-150 hover:border-cyan-400/75 hover:bg-[#131E33] whitespace-nowrap shrink-0"
+            >
+              <PlayerAvatar
+                avatarId={playerProfile.avatarId}
+                photoUrl={playerProfile.photoUrl}
+                frameId={playerProfile.equippedFrameId}
+                name={playerName}
+                provider={playerProfile.provider}
+                size="xs"
+                showProviderBadge
+              />
+              <div className="hidden min-w-0 leading-tight sm:block">
+                <div className="max-w-[110px] truncate text-xs font-bold text-slate-100">
+                  {playerName}
+                </div>
+                <div className="font-mono-tabular text-[10px] font-semibold text-cyan-300">
+                  {isBn
+                    ? `লেভেল ${playerLevelInfo.level} · ${playerLevelInfo.rankLabelBn}`
+                    : `Lv ${playerLevelInfo.level} · ${playerLevelInfo.rankLabelEn}`}
+                </div>
+              </div>
+            </button>
           </div>
         </div>
+      </header>
 
+      {/* Main Centered Scrollable Body (clears fixed NativeBottomNav + safe-area-inset-bottom) */}
+      <div className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 pt-5 pb-nav-safe sm:px-8 sm:pt-7 lg:px-10 lg:pt-8">
         {/* Hero Lockup + Daily Brain Score Summary */}
-        <section className="my-7 grid grid-cols-1 items-end gap-7 lg:my-9 lg:grid-cols-12">
+        <section className="mb-6 grid grid-cols-1 items-end gap-6 lg:mb-8 lg:grid-cols-12">
           <div className="lg:col-span-7">
             <h1 className="font-display max-w-2xl text-3xl font-bold tracking-tight text-slate-50 [text-wrap:balance] sm:text-4xl lg:text-5xl">
               {isBn
                 ? 'স্মৃতি, মনোযোগ, যুক্তি ও দ্রুততা শানিত করুন।'
                 : 'Train memory, focus, logic, and speed.'}
             </h1>
-            <p className="mt-3 max-w-xl text-base leading-relaxed text-slate-300/90">
+            <p className="mt-2.5 max-w-xl text-sm leading-relaxed text-slate-300/90 sm:text-base">
               {isBn
                 ? 'অসীম লেভেল বৃদ্ধি, ধারাবাহিক গুণিতক এবং বন্ধুর সাথে সিডেড চ্যালেঞ্জসহ ৯টি ৬০-সেকেন্ডের ব্রেইন অনুশীলন।'
                 : 'Nine 60-second drills with infinite difficulty progression, streak multipliers, and seeded friend battles.'}
             </p>
 
-            <div className="mt-6 flex flex-wrap items-center gap-3">
+            <div className="mt-5 flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 onClick={() => onStartGame(recommendedGame.id)}
-                className="flex min-h-12 items-center justify-center gap-2.5 rounded-xl bg-cyan-400 px-6 py-3 text-sm font-semibold text-slate-950 transition-transform duration-150 hover:bg-cyan-300 active:scale-[0.98] whitespace-nowrap shrink-0"
+                className="flex min-h-12 items-center justify-center gap-2.5 rounded-xl bg-cyan-400 px-6 py-3 text-sm font-semibold text-slate-950 transition-transform duration-150 hover:bg-cyan-300 active:scale-[0.97] whitespace-nowrap shrink-0"
               >
                 <Play className="h-4 w-4 fill-current" />
                 <span>
@@ -334,18 +316,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 <span>{isBn ? 'বন্ধুকে চ্যালেঞ্জ করুন' : 'Challenge a Friend'}</span>
               </button>
             </div>
-
-            {!isStandaloneApp && (
-              <p className="mt-3.5 hidden text-xs text-slate-400 sm:block">
-                {isBn
-                  ? 'Enter শুরু · ট্যাপ বা ক্লিক · ১–৬ / Space উত্তর · Esc বিরতি · M মিউট'
-                  : 'Enter Start · Tap or Click · Keys 1–6 / Space Answer · Esc Pause · M Mute'}
-              </p>
-            )}
           </div>
 
           {/* Quiet Unboxed Daily Brain Score Strip */}
-          <div className="flex flex-wrap items-end justify-between gap-6 border-t border-slate-800/80 pt-5 lg:col-span-5 lg:justify-end lg:border-t-0 lg:pt-0">
+          <div className="flex flex-wrap items-end justify-between gap-6 border-t border-slate-800/80 pt-4 lg:col-span-5 lg:justify-end lg:border-t-0 lg:pt-0">
             <div>
               <div className="text-xs text-slate-400">
                 {isBn ? 'দৈনিক ব্রেইন স্কোর' : 'Daily Brain Score'}
@@ -368,9 +342,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         </section>
 
         {/* Prominent 1v1 Battle Arena Card */}
-        <section className="mb-6">
+        <section className="mb-5">
           <div className="group relative overflow-hidden rounded-2xl border border-cyan-400/35 bg-gradient-to-r from-[#0F1B30] via-[#0E1524] to-[#161326] p-5 transition-all duration-150 hover:border-cyan-400/65 sm:p-6">
-            <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
               <div className="flex items-start gap-4">
                 <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-cyan-400/45 bg-cyan-400/15 text-cyan-300 shadow-[0_0_24px_rgba(34,211,238,0.2)]">
                   <Swords className="h-6 w-6" />
@@ -386,8 +360,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   </h2>
                   <p className="mt-1 text-sm text-slate-300/90">
                     {isBn
-                      ? 'কুইক অনলাইন ম্যাচ · ৪-সংখ্যার বন্ধু রুম কোড · কম্পিউটার AI (সহজ / মাঝারি / কঠিন)'
-                      : 'Quick Online Match · 4-Digit Friend Room Code · vs Computer AI (Easy / Medium / Hard)'}
+                      ? 'কুইক অনলাইন ম্যাচ · ৪-সংখ্যার বন্ধু রুম কোড · অফলাইন AI (সহজ / মাঝারি / কঠিন)'
+                      : 'Quick Online Match · 4-Digit Friend Room Code · Offline vs Computer AI'}
                   </p>
                 </div>
               </div>
@@ -395,7 +369,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               <button
                 type="button"
                 onClick={onOpenMindBattle}
-                className="flex min-h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-amber-400 px-5 py-3 text-sm font-bold text-slate-950 transition-transform duration-150 hover:bg-amber-300 active:scale-[0.98] whitespace-nowrap"
+                className="flex min-h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-amber-400 px-5 py-3 text-sm font-bold text-slate-950 transition-transform duration-150 hover:bg-amber-300 active:scale-[0.97] whitespace-nowrap"
               >
                 <Swords className="h-4 w-4" />
                 <span>{isBn ? '১ বনাম ১ খেলুন' : 'Enter 1v1 Arena'}</span>
@@ -408,7 +382,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         {/* Dedicated Competitive Exam Arena Section (SSC GD, Agniveer GD, KP, WBP) */}
         <section className="mb-6" aria-labelledby="competitive-exam-arena-title">
           <div className="group relative overflow-hidden rounded-2xl border border-emerald-400/45 bg-gradient-to-r from-[#0B1F26] via-[#0E1626] to-[#0D1E22] p-5 shadow-[0_0_32px_rgba(16,185,129,0.12)] transition-all duration-150 hover:border-emerald-300/75 hover:shadow-[0_0_38px_rgba(16,185,129,0.2)] sm:p-6">
-            <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
               <div className="flex items-start gap-4">
                 <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-emerald-400/50 bg-emerald-400/15 text-emerald-300 shadow-[0_0_24px_rgba(16,185,129,0.25)]">
                   <GraduationCap className="h-6 w-6" />
@@ -416,8 +390,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 <div>
                   <p className="text-xs font-semibold text-emerald-300">
                     {isBn
-                      ? 'প্রতিযোগিতামূলক পরীক্ষা · ইংরেজি ও বাংলা মক টেস্ট'
-                      : 'Competitive Exam Arena · English & বাংলা Mock Tests'}
+                      ? 'প্রতিযোগিতামূলক পরীক্ষা · ১০০% অফলাইন ইংরেজি ও বাংলা মক টেস্ট'
+                      : 'Competitive Exam Arena · 100% Offline English & বাংলা Mock Tests'}
                   </p>
                   <h2
                     id="competitive-exam-arena-title"
@@ -457,7 +431,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               <button
                 type="button"
                 onClick={onOpenExamArena}
-                className="flex min-h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-400 px-5 py-3 text-sm font-bold text-slate-950 shadow-[0_0_22px_rgba(16,185,129,0.32)] transition-transform duration-150 hover:bg-emerald-300 active:scale-[0.98] whitespace-nowrap"
+                className="flex min-h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-400 px-5 py-3 text-sm font-bold text-slate-950 shadow-[0_0_22px_rgba(16,185,129,0.32)] transition-transform duration-150 hover:bg-emerald-300 active:scale-[0.97] whitespace-nowrap"
               >
                 <GraduationCap className="h-4 w-4" />
                 <span>{isBn ? 'অনুশীলন শুরু করুন' : 'Start Practice'}</span>
@@ -486,7 +460,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   onClick={() => onOpenHelp(game.id)}
                   aria-label={isBn ? `কীভাবে খেলবেন: ${copy.title}` : `How to play ${copy.title}`}
                   title={isBn ? `কীভাবে খেলবেন: ${copy.title}` : `How to play ${copy.title}`}
-                  className="absolute top-3.5 right-3.5 z-10 flex h-10 w-10 items-center justify-center rounded-xl border border-slate-800/90 bg-[#0A101C]/90 text-slate-400 transition-colors duration-150 hover:border-cyan-400/50 hover:text-cyan-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
+                  className="absolute top-3.5 right-3.5 z-10 flex h-11 w-11 items-center justify-center rounded-xl border border-slate-800/90 bg-[#0A101C]/90 text-slate-400 transition-colors duration-150 hover:border-cyan-400/50 hover:text-cyan-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
                 >
                   <HelpCircle className="h-4 w-4" />
                 </button>
@@ -559,48 +533,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             );
           })}
         </main>
-
-        {/* Subtle Legal & Policy Footer — hidden in Standalone / TWA / Android App mode */}
-        {!isStandaloneApp && (
-          <footer className="mt-10 flex flex-col items-center justify-between gap-3 border-t border-slate-800/70 pt-5 text-xs text-slate-500 sm:flex-row">
-            <div className="font-mono-tabular text-slate-500">
-              {isBn ? '© লুমেন · সংস্করণ v1.0' : '© Lumen · v1.0'}
-            </div>
-
-            <nav
-              aria-label={isBn ? 'আইনি ও নীতিমালা লিংক' : 'Legal and policy links'}
-              className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2"
-            >
-              <button
-                type="button"
-                onClick={() => onOpenLegal('privacy')}
-                className="py-1 text-slate-400 transition-colors duration-150 hover:text-cyan-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
-              >
-                {isBn ? 'গোপনীয়তা নীতি' : 'Privacy Policy'}
-              </button>
-              <span className="text-slate-700" aria-hidden="true">
-                ·
-              </span>
-              <button
-                type="button"
-                onClick={() => onOpenLegal('terms')}
-                className="py-1 text-slate-400 transition-colors duration-150 hover:text-cyan-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
-              >
-                {isBn ? 'ব্যবহারের শর্তাবলী' : 'Terms of Use'}
-              </button>
-              <span className="text-slate-700" aria-hidden="true">
-                ·
-              </span>
-              <button
-                type="button"
-                onClick={() => onOpenLegal('contact')}
-                className="py-1 text-slate-400 transition-colors duration-150 hover:text-cyan-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
-              >
-                {isBn ? 'যোগাযোগ' : 'Contact / About'}
-              </button>
-            </nav>
-          </footer>
-        )}
       </div>
     </div>
   );

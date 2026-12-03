@@ -300,7 +300,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
   };
 
   return (
-    <div className="flex min-h-full w-full flex-col bg-[#080C14] touch-manipulation overscroll-y-none select-none">
+    <div className="flex min-h-[100dvh] w-full flex-col overflow-x-hidden bg-[#080C14] pb-safe touch-manipulation overscroll-y-none select-none">
       <GameHud
         game={game}
         timeRemaining={timeRemaining}

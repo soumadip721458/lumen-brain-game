@@ -65,8 +65,8 @@ export const GameHud: React.FC<GameHudProps> = ({
   const vsBeaten = Boolean(vsTarget && score > vsTarget.targetScore);
 
   return (
-    <header className="w-full shrink-0 border-b border-slate-800/80 bg-[#0A101C]/90">
-      <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-3 py-3 sm:gap-3 sm:px-6">
+    <header className="w-full shrink-0 border-b border-slate-800/80 bg-[#0A101C]/95 backdrop-blur-md pt-safe">
+      <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-3 py-2.5 sm:gap-3 sm:px-6">
         {/* Left: Pause & Game Context */}
         <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
           <button

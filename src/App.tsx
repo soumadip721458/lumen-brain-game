@@ -9,19 +9,18 @@ import { BattleSummaryModal } from './components/BattleSummaryModal';
 import { ChallengeIntroScreen } from './components/ChallengeIntroScreen';
 import { ChallengeModal } from './components/ChallengeModal';
 import { ExamArenaFlow, ExamArenaStage } from './components/ExamArenaFlow';
-import { ExitAppModal } from './components/ExitAppModal';
 import { GameArena } from './components/GameArena';
 import { HomeDashboard } from './components/HomeDashboard';
 import { HowToPlayModal } from './components/HowToPlayModal';
 import { LegalModal, LegalModalPage } from './components/LegalModal';
 import { LevelUpRewardModal } from './components/LevelUpRewardModal';
 import { MindBattleFlow, MindBattleStage } from './components/MindBattleFlow';
+import { NativeBottomNav, NativeNavTab } from './components/NativeBottomNav';
+import { NativeSplashScreen } from './components/NativeSplashScreen';
 import { PlayerProfileModal, ProfileModalTab } from './components/PlayerProfileModal';
 import { ProfileAnalyticsView } from './components/ProfileAnalyticsView';
-import { PWAInstallBanner } from './components/PWAInstallBanner';
 import { SummaryModal } from './components/SummaryModal';
 import { LanguageProvider } from './context/LanguageContext';
-import { usePWAInstall } from './hooks/usePWAInstall';
 import {
   BattleSummaryData,
   GAME_LIST,
@@ -105,7 +104,6 @@ function buildReplyBattleSummary(reply: BattleResultReplyPayload): BattleSummary
 }
 
 export default function App() {
-  const { isStandaloneApp } = usePWAInstall();
   const [storage, setStorage] = useState<StorageState>(() => {
     const loaded = loadPlayerData();
     soundEngine.setMuted(loaded.muted);
@@ -209,8 +207,12 @@ export default function App() {
   const [helpGameId, setHelpGameId] = useState<GameId | null>(null);
   const [legalPage, setLegalPage] = useState<LegalModalPage | null>(null);
   const [reviveUsed, setReviveUsed] = useState<boolean>(false);
-  const [exitConfirmOpen, setExitConfirmOpen] = useState<boolean>(false);
+  const [showSplash, setShowSplash] = useState<boolean>(true);
+  const [backExitToastVisible, setBackExitToastVisible] = useState<boolean>(false);
   const allowExitRef = useRef<boolean>(false);
+  const lastBackPressRef = useRef<number>(0);
+  const exitToastTimerRef = useRef<number | null>(null);
+  const prevPhaseRef = useRef<GamePhase>(phase);
 
   const helpGame = useMemo(
     () => (helpGameId ? GAME_LIST.find((g) => g.id === helpGameId) ?? null : null),
@@ -702,7 +704,6 @@ export default function App() {
     helpGameId,
     legalPage,
     levelUpCelebration,
-    exitConfirmOpen,
   });
 
   useEffect(() => {
@@ -713,7 +714,6 @@ export default function App() {
       helpGameId,
       legalPage,
       levelUpCelebration,
-      exitConfirmOpen,
     };
   }, [
     phase,
@@ -722,10 +722,41 @@ export default function App() {
     helpGameId,
     legalPage,
     levelUpCelebration,
-    exitConfirmOpen,
   ]);
 
-  // Intercept Android hardware / browser Back button (popstate) so Home shows native Exit dialog
+  // Disable right-click and long-press browser context menus on UI elements, cards, images, and game boards
+  useEffect(() => {
+    const handleContextMenu = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+    };
+    document.addEventListener('contextmenu', handleContextMenu);
+    return () => document.removeEventListener('contextmenu', handleContextMenu);
+  }, []);
+
+  // Push history state when entering a sub-view so Android hardware/gesture Back navigates cleanly
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (prevPhaseRef.current === 'HOME' && phase !== 'HOME') {
+      try {
+        window.history.pushState({ lumenGuard: true, lumenView: phase }, '');
+      } catch {
+        // Ignore history restrictions in sandboxed environments
+      }
+    }
+    prevPhaseRef.current = phase;
+  }, [phase]);
+
+  // Intercept Android hardware / gesture Back button (popstate):
+  // - Closes modals -> Pauses active game -> Returns to Home -> Double-back toast to exit on Home
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
@@ -745,68 +776,86 @@ export default function App() {
       if (allowExitRef.current) return;
 
       const current = navStateRef.current;
-      pushSentinelState();
 
-      if (current.exitConfirmOpen) {
-        setExitConfirmOpen(false);
-        return;
-      }
       if (current.legalPage) {
+        pushSentinelState();
         setLegalPage(null);
         return;
       }
       if (current.helpGameId) {
+        pushSentinelState();
         setHelpGameId(null);
         return;
       }
       if (current.levelUpCelebration) {
+        pushSentinelState();
         setLevelUpCelebration(null);
         return;
       }
       if (current.profileModalOpen) {
+        pushSentinelState();
         setProfileModalOpen(false);
         return;
       }
       if (current.challengeModalOpen) {
+        pushSentinelState();
         setChallengeModalOpen(false);
         return;
       }
       if (current.phase === 'PLAYING') {
+        pushSentinelState();
         setPhase('PAUSED');
         return;
       }
       if (current.phase !== 'HOME') {
+        pushSentinelState();
         handleExitToDashboard();
         return;
       }
 
-      soundEngine.playTap();
-      setExitConfirmOpen(true);
+      // Already on Home: native Android double-back press to exit
+      const now = Date.now();
+      if (now - lastBackPressRef.current < 2200) {
+        if (exitToastTimerRef.current !== null) {
+          window.clearTimeout(exitToastTimerRef.current);
+          exitToastTimerRef.current = null;
+        }
+        setBackExitToastVisible(false);
+        allowExitRef.current = true;
+        try {
+          window.close();
+        } catch {
+          // Ignore close restrictions
+        }
+        try {
+          window.history.go(-2);
+        } catch {
+          // Fallback no-op
+        }
+        return;
+      }
+
+      lastBackPressRef.current = now;
+      pushSentinelState();
+      soundEngine.vibrate(25);
+      setBackExitToastVisible(true);
+      if (exitToastTimerRef.current !== null) {
+        window.clearTimeout(exitToastTimerRef.current);
+      }
+      exitToastTimerRef.current = window.setTimeout(() => {
+        setBackExitToastVisible(false);
+        exitToastTimerRef.current = null;
+      }, 2200);
     };
 
     window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      if (exitToastTimerRef.current !== null) {
+        window.clearTimeout(exitToastTimerRef.current);
+      }
+    };
   }, [handleExitToDashboard]);
-
-  const handleCancelExit = useCallback(() => {
-    soundEngine.playTap();
-    setExitConfirmOpen(false);
-  }, []);
-
-  const handleConfirmExit = useCallback(() => {
-    allowExitRef.current = true;
-    setExitConfirmOpen(false);
-    try {
-      window.close();
-    } catch {
-      // Ignore browser close restrictions
-    }
-    try {
-      window.history.go(-2);
-    } catch {
-      // Fallback no-op
-    }
-  }, []);
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -825,11 +874,6 @@ export default function App() {
       }
 
       if (e.key === 'Escape') {
-        if (exitConfirmOpen) {
-          e.preventDefault();
-          setExitConfirmOpen(false);
-          return;
-        }
         if (legalPage) {
           e.preventDefault();
           setLegalPage(null);
@@ -872,7 +916,7 @@ export default function App() {
       const isButtonFocused = target && target.tagName === 'BUTTON';
       if (
         phase === 'HOME' &&
-        !exitConfirmOpen &&
+        !showSplash &&
         !profileModalOpen &&
         !challengeModalOpen &&
         !helpGameId &&
@@ -891,9 +935,9 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     phase,
+    showSplash,
     mindBattleStage,
     examArenaStage,
-    exitConfirmOpen,
     profileModalOpen,
     challengeModalOpen,
     helpGameId,
@@ -903,6 +947,69 @@ export default function App() {
     handleStartSoloGame,
     handleExitToDashboard,
   ]);
+
+  const handleOpenMindBattleLobby = useCallback(() => {
+    clearUrlChallengeQuery();
+    setProfileModalOpen(false);
+    setChallengeModalOpen(false);
+    setHelpGameId(null);
+    setMindBattleRoomCode(null);
+    setMindBattleStage('lobby');
+    setPhase('MIND_BATTLE');
+  }, []);
+
+  const handleOpenExamArenaLobby = useCallback(() => {
+    clearUrlChallengeQuery();
+    setProfileModalOpen(false);
+    setChallengeModalOpen(false);
+    setHelpGameId(null);
+    setExamChallenge(null);
+    setExamRoomCode(null);
+    setExamBattleSeed(null);
+    setExamArenaStage('lobby');
+    setPhase('EXAM_ARENA');
+  }, []);
+
+  const handleSelectBottomTab = useCallback(
+    (tab: NativeNavTab) => {
+      if (tab === 'home') {
+        handleExitToDashboard();
+        return;
+      }
+      if (tab === 'battle') {
+        handleOpenMindBattleLobby();
+        return;
+      }
+      if (tab === 'exams') {
+        handleOpenExamArenaLobby();
+        return;
+      }
+      if (tab === 'profile') {
+        setProfileModalOpen(false);
+        setChallengeModalOpen(false);
+        setHelpGameId(null);
+        setPhase('PROFILE');
+      }
+    },
+    [handleExitToDashboard, handleOpenMindBattleLobby, handleOpenExamArenaLobby]
+  );
+
+  const showNativeBottomNav =
+    phase === 'HOME' ||
+    phase === 'PROFILE' ||
+    phase === 'SUMMARY' ||
+    phase === 'BATTLE_SUMMARY' ||
+    (phase === 'MIND_BATTLE' && mindBattleStage !== 'playing') ||
+    (phase === 'EXAM_ARENA' && examArenaStage !== 'playing');
+
+  const activeBottomTab: NativeNavTab =
+    phase === 'MIND_BATTLE'
+      ? 'battle'
+      : phase === 'EXAM_ARENA'
+        ? 'exams'
+        : phase === 'PROFILE'
+          ? 'profile'
+          : 'home';
 
   const activePlayerLabel = useMemo(() => {
     if (sessionMode.type === 'PASS_PLAY') {
@@ -935,7 +1042,7 @@ export default function App() {
 
   return (
     <LanguageProvider lang={storage.language} setLang={handleSetLanguage}>
-    <div className="min-h-full w-full bg-[#080C14] text-slate-100">
+    <div className="min-h-[100dvh] w-full overflow-x-hidden bg-[#080C14] text-slate-100">
       {phase === 'HOME' && (
         <HomeDashboard
           stats={storage.stats}
@@ -953,17 +1060,11 @@ export default function App() {
           onStartGame={(id) => handleStartSoloGame(id, 1)}
           onOpenMindBattle={() => {
             soundEngine.playTap();
-            setMindBattleRoomCode(null);
-            setMindBattleStage('lobby');
-            setPhase('MIND_BATTLE');
+            handleOpenMindBattleLobby();
           }}
           onOpenExamArena={() => {
             soundEngine.playTap();
-            setExamChallenge(null);
-            setExamRoomCode(null);
-            setExamBattleSeed(null);
-            setExamArenaStage('lobby');
-            setPhase('EXAM_ARENA');
+            handleOpenExamArenaLobby();
           }}
           onOpenChallenge={() => {
             soundEngine.playTap();
@@ -983,10 +1084,6 @@ export default function App() {
             soundEngine.playTap();
             setHelpGameId(gameId);
           }}
-          onOpenLegal={(page) => {
-            soundEngine.playTap();
-            setLegalPage(page);
-          }}
         />
       )}
 
@@ -1001,6 +1098,7 @@ export default function App() {
           onToggleMute={handleToggleMute}
           onStageChange={setExamArenaStage}
           onCompleteExam={handleRecordExamResult}
+          onOpenMindBattle={handleOpenMindBattleLobby}
           onExitHome={handleExitToDashboard}
         />
       )}
@@ -1017,6 +1115,7 @@ export default function App() {
           onRecordBattleResult={handleRecordBattleResult}
           onToggleMute={handleToggleMute}
           onStageChange={setMindBattleStage}
+          onOpenExamArena={handleOpenExamArenaLobby}
           onExitHome={handleExitToDashboard}
         />
       )}
@@ -1219,18 +1318,27 @@ export default function App() {
         />
       )}
 
-      {phase === 'HOME' && !isStandaloneApp && <PWAInstallBanner />}
+      {showNativeBottomNav && <AdBannerSlot />}
 
-      {exitConfirmOpen && (
-        <ExitAppModal onCancel={handleCancelExit} onConfirmExit={handleConfirmExit} />
+      {showNativeBottomNav && (
+        <NativeBottomNav activeTab={activeBottomTab} onSelectTab={handleSelectBottomTab} />
       )}
 
-      {(phase === 'HOME' ||
-        phase === 'PROFILE' ||
-        phase === 'SUMMARY' ||
-        phase === 'BATTLE_SUMMARY' ||
-        (phase === 'MIND_BATTLE' && mindBattleStage !== 'playing') ||
-        (phase === 'EXAM_ARENA' && examArenaStage !== 'playing')) && <AdBannerSlot />}
+      {backExitToastVisible && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed inset-x-0 bottom-[calc(9rem+env(safe-area-inset-bottom,0px))] z-50 flex justify-center px-4"
+        >
+          <div className="rounded-full border border-slate-700/90 bg-slate-900/95 px-5 py-2.5 text-xs font-semibold text-slate-100 shadow-[0_12px_32px_rgba(0,0,0,0.55)] backdrop-blur-md">
+            {storage.language === 'bn'
+              ? 'বের হতে আবার ব্যাক চাপুন'
+              : 'Press back again to exit'}
+          </div>
+        </div>
+      )}
+
+      {showSplash && <NativeSplashScreen onComplete={() => setShowSplash(false)} />}
     </div>
     </LanguageProvider>
   );

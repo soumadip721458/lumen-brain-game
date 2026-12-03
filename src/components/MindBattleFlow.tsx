@@ -20,6 +20,7 @@ import { soundEngine } from '../utils/sound';
 import { MindBattleArena } from './MindBattleArena';
 import { LobbyTab, MindBattleLobby } from './MindBattleLobby';
 import { MindBattleResult } from './MindBattleResult';
+import { OfflineMultiplayerDialog } from './OfflineMultiplayerDialog';
 
 export type MindBattleStage = 'lobby' | 'playing' | 'result';
 
@@ -34,6 +35,7 @@ interface MindBattleFlowProps {
   onRecordBattleResult: (outcome: 'win' | 'loss' | 'draw', xpEarned: number) => void;
   onToggleMute: () => void;
   onStageChange: (stage: MindBattleStage) => void;
+  onOpenExamArena?: () => void;
   onExitHome: () => void;
 }
 
@@ -65,6 +67,7 @@ export const MindBattleFlow: React.FC<MindBattleFlowProps> = ({
   onRecordBattleResult,
   onToggleMute,
   onStageChange,
+  onOpenExamArena,
   onExitHome,
 }) => {
   const { lang } = useLanguage();
@@ -72,6 +75,8 @@ export const MindBattleFlow: React.FC<MindBattleFlowProps> = ({
   const avatarAccent = getAvatarDef(playerAvatarId).accentHex || PLAYER_ACCENT_HEX;
 
   const [stage, setStage] = useState<MindBattleStage>('lobby');
+  const [offlineDialogOpen, setOfflineDialogOpen] = useState<boolean>(false);
+  const [pendingOfflineName, setPendingOfflineName] = useState<string>(playerName);
   const [matchKey, setMatchKey] = useState<number>(0);
   const [seed, setSeed] = useState<string>(() => generateSeedCode());
   const [mode, setMode] = useState<BattleModeType>('quick-online');
@@ -413,6 +418,13 @@ export const MindBattleFlow: React.FC<MindBattleFlowProps> = ({
 
   const handleStartQuickSearch = useCallback(
     (cleanName: string) => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        soundEngine.playWrong();
+        setPendingOfflineName(cleanName);
+        setOfflineDialogOpen(true);
+        return;
+      }
+
       clearTimers();
       destroyPeer();
       buildLocalProfile(cleanName);
@@ -498,6 +510,13 @@ export const MindBattleFlow: React.FC<MindBattleFlowProps> = ({
 
   const handleCreateFriendRoom = useCallback(
     (cleanName: string) => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        soundEngine.playWrong();
+        setPendingOfflineName(cleanName);
+        setOfflineDialogOpen(true);
+        return;
+      }
+
       clearTimers();
       destroyPeer();
       buildLocalProfile(cleanName);
@@ -559,6 +578,13 @@ export const MindBattleFlow: React.FC<MindBattleFlowProps> = ({
     (code: string, cleanName: string) => {
       const cleanCode = code.replace(/\D/g, '').slice(0, 4);
       if (cleanCode.length !== 4) return;
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        soundEngine.playWrong();
+        setPendingOfflineName(cleanName);
+        setOfflineDialogOpen(true);
+        return;
+      }
 
       clearTimers();
       destroyPeer();
@@ -755,28 +781,38 @@ export const MindBattleFlow: React.FC<MindBattleFlowProps> = ({
   }
 
   return (
-    <MindBattleLobby
-      playerName={playerName}
-      playerAvatarId={playerAvatarId}
-      playerPhotoUrl={playerPhotoUrl}
-      onSavePlayerName={onSavePlayerName}
-      muted={muted}
-      onToggleMute={onToggleMute}
-      initialTab={initialTab}
-      initialJoinCode={initialRoomCode ?? ''}
-      quickSearchState={quickSearchState}
-      quickSecondsLeft={quickSecondsLeft}
-      matchedOpponent={matchedOpponent}
-      onStartQuickSearch={handleStartQuickSearch}
-      onCancelQuickSearch={handleCancelQuickSearch}
-      hostedRoomCode={hostedRoomCode}
-      friendStatus={friendStatus}
-      friendError={friendError}
-      onCreateFriendRoom={handleCreateFriendRoom}
-      onJoinFriendRoom={handleJoinFriendRoom}
-      onCancelFriendRoom={handleCancelFriendRoom}
-      onStartAIBattle={handleStartAIBattle}
-      onBack={handleExitAll}
-    />
+    <>
+      <MindBattleLobby
+        playerName={playerName}
+        playerAvatarId={playerAvatarId}
+        playerPhotoUrl={playerPhotoUrl}
+        onSavePlayerName={onSavePlayerName}
+        muted={muted}
+        onToggleMute={onToggleMute}
+        initialTab={initialTab}
+        initialJoinCode={initialRoomCode ?? ''}
+        quickSearchState={quickSearchState}
+        quickSecondsLeft={quickSecondsLeft}
+        matchedOpponent={matchedOpponent}
+        onStartQuickSearch={handleStartQuickSearch}
+        onCancelQuickSearch={handleCancelQuickSearch}
+        hostedRoomCode={hostedRoomCode}
+        friendStatus={friendStatus}
+        friendError={friendError}
+        onCreateFriendRoom={handleCreateFriendRoom}
+        onJoinFriendRoom={handleJoinFriendRoom}
+        onCancelFriendRoom={handleCancelFriendRoom}
+        onStartAIBattle={handleStartAIBattle}
+        onBack={handleExitAll}
+      />
+      {offlineDialogOpen && (
+        <OfflineMultiplayerDialog
+          onClose={() => setOfflineDialogOpen(false)}
+          onPlayAIBattle={() => handleStartAIBattle('medium', pendingOfflineName || playerName)}
+          onPlayOfflineMock={onOpenExamArena}
+          onPlaySoloDrills={handleExitAll}
+        />
+      )}
+    </>
   );
 };

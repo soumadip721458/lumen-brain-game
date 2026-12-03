@@ -6,12 +6,18 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    // Relative asset paths so dist/ can be bundled directly into a standalone offline Capacitor Android APK
+    base: './',
+    build: {
+      outDir: 'dist',
+      emptyOutDir: true,
+      assetsDir: 'assets',
+      sourcemap: false,
+    },
     plugins: [
       react(),
       tailwindcss(),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
+      // Copies src/assets into dist/ so any direct asset paths still resolve in production builds.
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
