@@ -40,14 +40,21 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Build Native APK
+      - name: Build Release APK
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleRelease
 
-      - name: Upload APK Artifact
+      - name: Sign Release APK
+        run: |
+          keytool -genkey -v -keystore release-key.jks -keyalg RSA -keysize 2048 -validity 10000 -alias lumen -storepass Lumen@2026 -keypass Lumen@2026 -dname "CN=Soumadip Santra, OU=Lumen, O=Lumen Games, L=Kolkata, ST=West Bengal, C=IN"
+          BUILD_TOOLS=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
+          $BUILD_TOOLS/zipalign -v 4 android/app/build/outputs/apk/release/app-release-unsigned.apk app-release-aligned.apk
+          $BUILD_TOOLS/apksigner sign --ks release-key.jks --ks-key-alias lumen --ks-pass pass:Lumen@2026 --key-pass pass:Lumen@2026 --out Lumen-Brain-Game-Release.apk app-release-aligned.apk
+
+      - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Lumen-Brain-Game-Native-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: Lumen-Brain-Game-Release-APK
+          path: Lumen-Brain-Game-Release.apk
