@@ -189,6 +189,19 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
             <button
               type="button"
+              onClick={() => onOpenLegal('privacy')}
+              aria-label={isBn ? 'গোপনীয়তা নীতি' : 'Privacy Policy'}
+              title={isBn ? 'গোপনীয়তা নীতি (অফলাইন)' : 'Privacy Policy (Offline)'}
+              className="flex h-11 items-center gap-1.5 rounded-xl border border-slate-800/90 bg-[#0E1524]/90 px-2.5 text-xs font-semibold text-slate-300 transition-colors duration-150 hover:border-cyan-400/50 hover:text-cyan-200 whitespace-nowrap shrink-0 sm:px-3"
+            >
+              <ShieldCheck className="h-4 w-4 text-emerald-300 shrink-0" />
+              <span className="hidden sm:inline">
+                {isBn ? 'গোপনীয়তা নীতি' : 'Privacy Policy'}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={onOpenProfile}
               aria-label={isBn ? 'বিশ্লেষণ দেখুন' : 'View Brain Analytics'}
               title={isBn ? 'সম্পূর্ণ ব্রেইন বিশ্লেষণ' : 'Brain Analytics'}
