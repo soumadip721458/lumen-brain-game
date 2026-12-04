@@ -1,17 +1,35 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <defs>
-    <linearGradient id="lumenBgGlow" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.55" />
-      <stop offset="100%" stop-color="#10B981" stop-opacity="0.45" />
-    </linearGradient>
-    <linearGradient id="lumenCore" x1="20" y1="20" x2="44" y2="44" gradientUnits="userSpaceOnUse">
+    <radialGradient id="lumenAura" cx="50%" cy="50%" r="48%">
+      <stop offset="0%" stop-color="#8B5CF6" stop-opacity="0.38" />
+      <stop offset="55%" stop-color="#3B82F6" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#080C14" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="lumenOuter" x1="112" y1="112" x2="400" y2="400" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#22D3EE" />
-      <stop offset="100%" stop-color="#10B981" />
+      <stop offset="50%" stop-color="#6366F1" />
+      <stop offset="100%" stop-color="#38BDF8" />
+    </linearGradient>
+    <linearGradient id="lumenInner" x1="176" y1="176" x2="336" y2="336" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A855F7" />
+      <stop offset="55%" stop-color="#6366F1" />
+      <stop offset="100%" stop-color="#7C3AED" />
+    </linearGradient>
+    <linearGradient id="lumenSpark" x1="256" y1="204" x2="256" y2="308" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#67E8F9" />
     </linearGradient>
   </defs>
-  <rect width="64" height="64" rx="16" fill="#080C14" />
-  <rect x="3" y="3" width="58" height="58" rx="13" stroke="url(#lumenBgGlow)" stroke-width="2" />
-  <path d="M32 12L52 32L32 52L12 32L32 12Z" stroke="#22D3EE" stroke-width="3.2" stroke-linejoin="round" />
-  <path d="M32 20L44 32L32 44L20 32L32 20Z" fill="url(#lumenCore)" />
-  <path d="M32 25L34.2 29.8L39 32L34.2 34.2L32 39L29.8 34.2L25 32L29.8 29.8L32 25Z" fill="#F8FAFC" fill-opacity="0.85" />
+  <rect width="512" height="512" fill="#080C14" />
+  <circle cx="256" cy="256" r="224" fill="url(#lumenAura)" />
+  <path d="M256 98L414 256L256 414L98 256L256 98Z" fill="#0F172A" fill-opacity="0.72" stroke="url(#lumenOuter)" stroke-width="14" stroke-linejoin="round" />
+  <path d="M256 138L374 256L256 374L138 256L256 138Z" stroke="#6366F1" stroke-opacity="0.7" stroke-width="6" stroke-linejoin="round" />
+  <path d="M256 174L338 256L256 338L174 256L256 174Z" fill="url(#lumenInner)" stroke="#E0E7FF" stroke-opacity="0.85" stroke-width="6" stroke-linejoin="round" />
+  <!-- Subtle neural circuit nodes -->
+  <circle cx="206" cy="180" r="6" fill="#67E8F9" />
+  <circle cx="306" cy="180" r="6" fill="#67E8F9" />
+  <circle cx="206" cy="332" r="6" fill="#67E8F9" />
+  <circle cx="306" cy="332" r="6" fill="#67E8F9" />
+  <!-- Radiant 4-point brain-spark core -->
+  <path d="M256 204L269 243L308 256L269 269L256 308L243 269L204 256L243 243L256 204Z" fill="url(#lumenSpark)" />
 </svg>

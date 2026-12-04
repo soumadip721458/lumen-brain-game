@@ -1,47 +1,66 @@
 import React from 'react';
 import { GameId } from '../types/game';
 
-export const LumenLogoMark: React.FC<{ className?: string }> = ({ className = 'w-7 h-7' }) => (
-  <svg
-    viewBox="0 0 36 36"
-    fill="none"
-    xmlns="http://www.w3.org/2000/svg"
-    className={className}
-    aria-hidden="true"
-  >
-    <rect
-      x="2.5"
-      y="2.5"
-      width="31"
-      height="31"
-      rx="8"
-      stroke="url(#lumenBorderGrad)"
-      strokeWidth="1.5"
-      fill="#0D1422"
-    />
-    <path
-      d="M18 7.5L27.5 18L18 28.5L8.5 18L18 7.5Z"
-      stroke="#22D3EE"
-      strokeWidth="1.75"
-      strokeLinejoin="round"
-    />
-    <path
-      d="M18 12.2L23.2 18L18 23.8L12.8 18L18 12.2Z"
-      fill="url(#lumenCoreGrad)"
-    />
-    <defs>
-      <linearGradient id="lumenBorderGrad" x1="3" y1="3" x2="33" y2="33" gradientUnits="userSpaceOnUse">
-        <stop stopColor="#22D3EE" stopOpacity="0.65" />
-        <stop offset="0.55" stopColor="#10B981" stopOpacity="0.45" />
-        <stop offset="1" stopColor="#F59E0B" stopOpacity="0.55" />
-      </linearGradient>
-      <linearGradient id="lumenCoreGrad" x1="12.8" y1="12.2" x2="23.2" y2="23.8" gradientUnits="userSpaceOnUse">
-        <stop stopColor="#22D3EE" />
-        <stop offset="1" stopColor="#10B981" />
-      </linearGradient>
-    </defs>
-  </svg>
-);
+export const LumenLogoMark: React.FC<{ className?: string }> = ({ className = 'w-7 h-7' }) => {
+  const uid = React.useId().replace(/:/g, '');
+  const borderGradId = `lumenBorderGrad-${uid}`;
+  const outerGradId = `lumenOuterGrad-${uid}`;
+  const coreGradId = `lumenCoreGrad-${uid}`;
+
+  return (
+    <svg
+      viewBox="0 0 36 36"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      aria-hidden="true"
+    >
+      <rect
+        x="2"
+        y="2"
+        width="32"
+        height="32"
+        rx="8.5"
+        stroke={`url(#${borderGradId})`}
+        strokeWidth="1.5"
+        fill="#080C14"
+      />
+      <path
+        d="M18 6.8L29.2 18L18 29.2L6.8 18L18 6.8Z"
+        stroke={`url(#${outerGradId})`}
+        strokeWidth="1.9"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M18 11.8L24.2 18L18 24.2L11.8 18L18 11.8Z"
+        fill={`url(#${coreGradId})`}
+        stroke="#E0E7FF"
+        strokeOpacity="0.65"
+        strokeWidth="0.8"
+      />
+      <path
+        d="M18 14.3L19.1 16.9L21.7 18L19.1 19.1L18 21.7L16.9 19.1L14.3 18L16.9 16.9L18 14.3Z"
+        fill="#F8FAFC"
+      />
+      <defs>
+        <linearGradient id={borderGradId} x1="2" y1="2" x2="34" y2="34" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#22D3EE" stopOpacity="0.7" />
+          <stop offset="0.5" stopColor="#6366F1" stopOpacity="0.6" />
+          <stop offset="1" stopColor="#8B5CF6" stopOpacity="0.65" />
+        </linearGradient>
+        <linearGradient id={outerGradId} x1="7" y1="7" x2="29" y2="29" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#22D3EE" />
+          <stop offset="0.55" stopColor="#6366F1" />
+          <stop offset="1" stopColor="#38BDF8" />
+        </linearGradient>
+        <linearGradient id={coreGradId} x1="12" y1="12" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#A855F7" />
+          <stop offset="1" stopColor="#6366F1" />
+        </linearGradient>
+      </defs>
+    </svg>
+  );
+};
 
 export const LumenHeroLockup: React.FC = () => (
   <div className="flex items-center gap-3.5">

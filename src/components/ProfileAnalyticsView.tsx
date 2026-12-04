@@ -6,9 +6,13 @@ import {
   CheckCircle2,
   Copy,
   Database,
+  Download,
   Edit3,
+  FileText,
+  Mail,
   Play,
   RotateCcw,
+  ShieldCheck,
   TrendingUp,
   Vibrate,
   VibrateOff,
@@ -33,6 +37,7 @@ import {
 import { SaveBackupSummary, exportSaveCode, importSaveCode } from '../utils/storage';
 import { GameGlyph } from './BrandMark';
 import { LanguageToggle } from './LanguageToggle';
+import { LegalPage } from './LegalModal';
 import { PlayerAvatar } from './PlayerAvatar';
 
 interface ProfileAnalyticsViewProps {
@@ -45,6 +50,7 @@ interface ProfileAnalyticsViewProps {
   onOpenProfileModal: () => void;
   onRestoreProgress: (restoredState: StorageState) => void;
   onStartGame: (gameId: GameId) => void;
+  onOpenLegal: (page: LegalPage) => void;
   onBack: () => void;
 }
 
@@ -432,6 +438,7 @@ export const ProfileAnalyticsView: React.FC<ProfileAnalyticsViewProps> = ({
   onOpenProfileModal,
   onRestoreProgress,
   onStartGame,
+  onOpenLegal,
   onBack,
 }) => {
   const { lang } = useLanguage();
@@ -1151,6 +1158,71 @@ export const ProfileAnalyticsView: React.FC<ProfileAnalyticsViewProps> = ({
                 )}
               </div>
             </div>
+          </div>
+        </section>
+
+        {/* Privacy Policy, Legal & App Info Footer (100% Offline Accessible) */}
+        <section className="mt-6 rounded-2xl border border-slate-800/90 bg-[#0E1524] p-5 sm:p-6">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+            <div className="flex items-start gap-3.5">
+              <img
+                src="./icon-512.png"
+                alt="Lumen Brain Game Icon"
+                referrerPolicy="no-referrer"
+                className="h-12 w-12 shrink-0 rounded-xl border border-cyan-400/35 bg-[#080C14] object-cover"
+              />
+              <div>
+                <h2 className="font-display text-base font-bold text-slate-100">
+                  {isBn ? 'গোপনীয়তা নীতি ও অ্যাপ তথ্য' : 'Privacy Policy & App Information'}
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  {isBn
+                    ? 'Lumen Brain Game (com.lumen.braingame) · ইন্টারনেট ছাড়াই সম্পূর্ণ গোপনীয়তা নীতি পড়ুন।'
+                    : 'Lumen Brain Game (com.lumen.braingame) · Read the complete Privacy Policy anytime, even offline.'}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onOpenLegal('privacy')}
+              className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-400/15 px-4 text-xs font-bold text-emerald-200 ring-1 ring-emerald-400/45 transition-colors hover:bg-emerald-400/25 whitespace-nowrap sm:text-sm"
+            >
+              <ShieldCheck className="h-4 w-4 text-emerald-300" />
+              <span>{isBn ? 'গোপনীয়তা নীতি পড়ুন' : 'Privacy Policy'}</span>
+            </button>
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-800/80 pt-4 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onOpenLegal('terms')}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-800 bg-[#090F1A] px-3 font-medium text-slate-300 transition-colors hover:border-slate-700 hover:text-white"
+              >
+                <FileText className="h-3.5 w-3.5 text-slate-400" />
+                <span>{isBn ? 'ব্যবহারের শর্তাবলী' : 'Terms of Use'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenLegal('contact')}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-800 bg-[#090F1A] px-3 font-medium text-slate-300 transition-colors hover:border-slate-700 hover:text-white"
+              >
+                <Mail className="h-3.5 w-3.5 text-slate-400" />
+                <span>{isBn ? 'যোগাযোগ ও সাপোর্ট' : 'Contact & Support'}</span>
+              </button>
+              <a
+                href="./icon-512.png"
+                download="lumen-brain-game-icon-512.png"
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-cyan-400/30 bg-cyan-400/8 px-3 font-medium text-cyan-200 transition-colors hover:bg-cyan-400/15"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>{isBn ? '৫১২×৫১২ অ্যাপ আইকন' : '512×512 App Icon (PNG)'}</span>
+              </a>
+            </div>
+            <span className="font-mono-tabular text-[11px] text-slate-500">
+              soumdip41@gmail.com
+            </span>
           </div>
         </section>
       </div>

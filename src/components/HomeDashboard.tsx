@@ -6,6 +6,7 @@ import {
   GraduationCap,
   HelpCircle,
   Play,
+  ShieldCheck,
   Swords,
   Vibrate,
   VibrateOff,
@@ -28,6 +29,7 @@ import { getLocalizedGame, getLocalizedRankTitle } from '../utils/i18n';
 import { PlayerLevelInfo } from '../utils/profile';
 import { GameGlyph, LumenHeroLockup } from './BrandMark';
 import { LanguageToggle } from './LanguageToggle';
+import { LegalPage } from './LegalModal';
 import { PlayerAvatar } from './PlayerAvatar';
 
 interface HomeDashboardProps {
@@ -50,6 +52,7 @@ interface HomeDashboardProps {
   onOpenProfileModal: () => void;
   onOpenProfile: () => void;
   onOpenHelp: (gameId: GameId) => void;
+  onOpenLegal: (page: LegalPage) => void;
 }
 
 const ACCENT_STYLES: Record<
@@ -117,6 +120,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   onOpenProfileModal,
   onOpenProfile,
   onOpenHelp,
+  onOpenLegal,
 }) => {
   const { lang } = useLanguage();
   const isBn = lang === 'bn';
@@ -169,6 +173,19 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
           <div className="flex items-center gap-1.5 sm:gap-2.5">
             <LanguageToggle compact />
+
+            <button
+              type="button"
+              onClick={() => onOpenLegal('privacy')}
+              aria-label={isBn ? 'গোপনীয়তা নীতি' : 'Privacy Policy'}
+              title={isBn ? 'গোপনীয়তা নীতি (অফলাইন)' : 'Privacy Policy (Offline)'}
+              className="flex h-11 items-center gap-1.5 rounded-xl border border-slate-800/90 bg-[#0E1524]/90 px-2.5 text-xs font-semibold text-slate-300 transition-colors duration-150 hover:border-cyan-400/50 hover:text-cyan-200 whitespace-nowrap shrink-0 sm:px-3"
+            >
+              <ShieldCheck className="h-4 w-4 text-emerald-300 shrink-0" />
+              <span className="hidden sm:inline">
+                {isBn ? 'গোপনীয়তা নীতি' : 'Privacy Policy'}
+              </span>
+            </button>
 
             <button
               type="button"
@@ -533,6 +550,43 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             );
           })}
         </main>
+
+        {/* Compact Offline-Accessible Legal & Privacy Footer */}
+        <footer className="mt-8 border-t border-slate-800/80 pt-5 pb-2">
+          <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="h-4 w-4 text-emerald-300 shrink-0" />
+              <span>
+                {isBn
+                  ? 'Lumen Brain Game · ১০০% অফলাইন-বান্ধব ও নিরাপদ'
+                  : 'Lumen Brain Game · 100% Offline-Ready & Privacy-First'}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onOpenLegal('privacy')}
+                className="rounded-lg border border-emerald-400/35 bg-emerald-400/10 px-3 py-1.5 font-semibold text-emerald-200 transition-colors hover:bg-emerald-400/20"
+              >
+                {isBn ? 'গোপনীয়তা নীতি' : 'Privacy Policy'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenLegal('terms')}
+                className="rounded-lg border border-slate-800 bg-[#0E1524] px-3 py-1.5 font-medium text-slate-300 transition-colors hover:border-slate-700 hover:text-white"
+              >
+                {isBn ? 'শর্তাবলী' : 'Terms'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenLegal('contact')}
+                className="rounded-lg border border-slate-800 bg-[#0E1524] px-3 py-1.5 font-medium text-slate-300 transition-colors hover:border-slate-700 hover:text-white"
+              >
+                {isBn ? 'যোগাযোগ ও তথ্য' : 'Contact & About'}
+              </button>
+            </div>
+          </div>
+        </footer>
       </div>
     </div>
   );

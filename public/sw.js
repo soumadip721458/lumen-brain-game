@@ -5,14 +5,16 @@
  * seamlessly offline while leaving third-party ad networks and WebRTC signaling untouched.
  */
 const CACHE_PREFIX = 'lumen-runtime-';
-const CACHE_NAME = `${CACHE_PREFIX}v4`;
+const CACHE_NAME = `${CACHE_PREFIX}v5`;
 const FONT_CACHE_NAME = 'lumen-fonts-v1';
 
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
+  '/privacy.html',
   '/manifest.json',
   '/icon.svg',
+  '/icon-512.png',
   '/pwa-192x192.png',
   '/pwa-512x512.png',
   '/pwa-maskable-512x512.png',

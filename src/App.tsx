@@ -1084,6 +1084,10 @@ export default function App() {
             soundEngine.playTap();
             setHelpGameId(gameId);
           }}
+          onOpenLegal={(page) => {
+            soundEngine.playTap();
+            setLegalPage(page);
+          }}
         />
       )}
 
@@ -1134,6 +1138,10 @@ export default function App() {
           }}
           onRestoreProgress={handleRestoreProgress}
           onStartGame={(id) => handleStartSoloGame(id, 1)}
+          onOpenLegal={(page) => {
+            soundEngine.playTap();
+            setLegalPage(page);
+          }}
           onBack={handleExitToDashboard}
         />
       )}
@@ -1265,6 +1273,10 @@ export default function App() {
             setProfileModalOpen(false);
             setPhase('PROFILE');
           }}
+          onOpenLegal={(page) => {
+            setProfileModalOpen(false);
+            setLegalPage(page);
+          }}
           onClose={() => setProfileModalOpen(false)}
         />
       )}
@@ -1311,6 +1323,10 @@ export default function App() {
       {legalPage && (
         <LegalModal
           page={legalPage}
+          onChangePage={(next) => {
+            soundEngine.playTap();
+            setLegalPage(next);
+          }}
           onClose={() => {
             soundEngine.playTap();
             setLegalPage(null);

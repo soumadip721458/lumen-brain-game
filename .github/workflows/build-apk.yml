@@ -38,6 +38,11 @@ jobs:
           }
           EOF
           npx cap add android
+          if ! command -v convert >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y imagemagick
+          fi
+          chmod +x scripts/generate-android-icons.sh
+          ./scripts/generate-android-icons.sh public/icon-512.png android/app/src/main/res
           npx cap sync android
 
       - name: Build Release APK
@@ -57,4 +62,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Lumen-Brain-Game-Release-APK
-          path: Lumen-Brain-Game-Release.apk
+          path: |
+            Lumen-Brain-Game-Release.apk
+            public/icon-512.png

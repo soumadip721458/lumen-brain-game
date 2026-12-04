@@ -14,6 +14,7 @@ import {
   LogOut,
   Palette,
   Share2,
+  ShieldCheck,
   Sparkles,
   Swords,
   Trophy,
@@ -52,6 +53,7 @@ import {
 } from '../utils/profile';
 import { soundEngine } from '../utils/sound';
 import { GameGlyph } from './BrandMark';
+import { LegalPage } from './LegalModal';
 import { PlayerAvatar } from './PlayerAvatar';
 
 export type ProfileModalTab = 'overview' | 'rewards' | 'edit' | 'social';
@@ -65,6 +67,7 @@ interface PlayerProfileModalProps {
   onToggleVibration: () => void;
   onUpdateProfile: (nextName: string, nextProfile: PlayerProfileState) => void;
   onOpenFullAnalytics: () => void;
+  onOpenLegal: (page: LegalPage) => void;
   onClose: () => void;
 }
 
@@ -122,6 +125,7 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
   onToggleVibration,
   onUpdateProfile,
   onOpenFullAnalytics,
+  onOpenLegal,
   onClose,
 }) => {
   const { lang } = useLanguage();
@@ -1281,6 +1285,19 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
           >
             <BarChart3 className="h-4 w-4 text-cyan-300" />
             <span>{isBn ? 'সম্পূর্ণ বিশ্লেষণ' : 'Brain Analytics'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playTap();
+              onClose();
+              onOpenLegal('privacy');
+            }}
+            className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-emerald-400/35 bg-emerald-400/10 px-3.5 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-400/20 whitespace-nowrap"
+          >
+            <ShieldCheck className="h-4 w-4 text-emerald-300" />
+            <span>{isBn ? 'গোপনীয়তা নীতি' : 'Privacy Policy'}</span>
           </button>
         </div>
       </div>
