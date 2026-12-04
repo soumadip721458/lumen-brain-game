@@ -130,7 +130,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const totalSessions = GAME_LIST.reduce((sum, g) => sum + stats[g.id].gamesPlayed, 0);
 
   return (
-    <div className="relative flex min-h-[100dvh] w-full flex-col overflow-x-hidden bg-[#080C14]">
+    <div className="relative flex min-h-[100dvh] w-full flex-col overflow-x-clip bg-[#080C14]">
       {/* Atmospheric Key-Art Backdrop with Zero-Broken-Image fallback */}
       <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
         {!backdropFailed ? (

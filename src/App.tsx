@@ -1042,7 +1042,7 @@ export default function App() {
 
   return (
     <LanguageProvider lang={storage.language} setLang={handleSetLanguage}>
-    <div className="min-h-[100dvh] w-full overflow-x-hidden bg-[#080C14] text-slate-100">
+    <div className="min-h-[100dvh] w-full overflow-x-clip bg-[#080C14] text-slate-100">
       {phase === 'HOME' && (
         <HomeDashboard
           stats={storage.stats}

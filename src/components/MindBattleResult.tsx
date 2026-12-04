@@ -117,7 +117,7 @@ export const MindBattleResult: React.FC<MindBattleResultProps> = ({
   };
 
   return (
-    <div className="flex min-h-[100dvh] w-full overflow-x-hidden flex-col items-center justify-center bg-[#080C14] px-4 pt-safe pb-nav-safe sm:px-6">
+    <div className="flex min-h-[100dvh] w-full overflow-x-clip flex-col items-center justify-center bg-[#080C14] px-4 pt-safe pb-nav-safe sm:px-6">
       <div className="animate-lumen-enter w-full max-w-xl rounded-2xl border border-slate-800/90 bg-[#0E1524] p-5 shadow-2xl sm:p-7">
         {/* Outcome Banner */}
         <div className="flex flex-col items-center text-center">

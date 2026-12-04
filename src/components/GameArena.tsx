@@ -300,7 +300,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
   };
 
   return (
-    <div className="flex min-h-[100dvh] w-full flex-col overflow-x-hidden bg-[#080C14] pb-safe touch-manipulation overscroll-y-none select-none">
+    <div className="flex min-h-[100dvh] w-full flex-col overflow-x-clip bg-[#080C14] pb-safe select-none">
       <GameHud
         game={game}
         timeRemaining={timeRemaining}
@@ -316,8 +316,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
         onOpenHelp={onOpenHelp}
       />
 
-      {/* Centered Playfield (>85% unobstructed canvas, locked against mobile scroll/zoom) */}
-      <main className="relative flex flex-1 flex-col items-center justify-center px-4 py-4 touch-manipulation overscroll-y-none select-none sm:px-6 sm:py-7">
+      {/* Centered Playfield (>85% unobstructed canvas, scrollable on short phones) */}
+      <main className="relative flex flex-1 flex-col items-center justify-center px-4 pt-4 pb-24 select-none sm:px-6 sm:py-7">
         {/* Non-occluding floating score/level feedback lane */}
         <div
           className="pointer-events-none mb-2 flex h-7 items-center justify-center"

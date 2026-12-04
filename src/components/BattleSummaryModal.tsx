@@ -247,7 +247,7 @@ export const BattleSummaryModal: React.FC<BattleSummaryModalProps> = ({
   };
 
   return (
-    <div className="flex min-h-[100dvh] w-full overflow-x-hidden items-center justify-center px-4 pt-safe pb-nav-safe sm:px-6">
+    <div className="flex min-h-[100dvh] w-full overflow-x-clip items-center justify-center px-4 pt-safe pb-nav-safe sm:px-6">
       <div className="animate-lumen-enter mt-6 w-full max-w-2xl rounded-2xl border border-slate-800/90 bg-[#0E1524] p-6 sm:mt-10 sm:p-8">
         {/* Top Outcome Banner */}
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-800/80 pb-6">

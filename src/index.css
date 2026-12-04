@@ -11,19 +11,21 @@
   body,
   #root {
     min-height: 100dvh;
+    height: auto;
     width: 100%;
     max-width: 100vw;
+    overflow-y: auto;
     overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+    overscroll-behavior-x: none;
     background-color: #080c14;
     color: #f1f5f9;
     font-family: var(--font-sans);
-    overscroll-behavior-y: none;
-    overscroll-behavior-x: none;
     -webkit-tap-highlight-color: transparent;
     -webkit-touch-callout: none;
     -webkit-user-select: none;
     user-select: none;
-    touch-action: manipulation;
   }
 
   img,
@@ -58,6 +60,12 @@
   [role="button"]:not([aria-disabled="true"]):active {
     transform: scale(0.975);
   }
+}
+
+/* Smooth momentum touch scrolling for nested scrollable modals, lists, and palettes */
+.overflow-y-auto {
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
 }
 
 /* Android / iOS Edge-to-Edge Safe-Area Utilities */

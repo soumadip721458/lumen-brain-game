@@ -274,6 +274,8 @@ export const SequenceTrailGame: React.FC<MiniGameProps> = ({
       {/* Interactive Scattered Arena */}
       <div
         className={`relative h-[370px] w-full overflow-hidden rounded-2xl border bg-[#0D1422] transition-colors duration-200 sm:h-[430px] ${
+          !paused ? 'touch-none' : ''
+        } ${
           boardClearedFlash ? 'border-emerald-400/70' : 'border-slate-800/90'
         }`}
       >

@@ -41,7 +41,7 @@ export const ChallengeIntroScreen: React.FC<ChallengeIntroScreenProps> = ({
   const isVsTarget = mode === 'VS_LINK' || mode === 'PASS_PLAY_P2';
 
   return (
-    <div className="flex min-h-full w-full items-center justify-center px-4 py-8 sm:px-6">
+    <div className="flex min-h-[100dvh] w-full overflow-x-clip items-center justify-center px-4 pt-safe pt-8 pb-24 sm:px-6">
       <div className="animate-lumen-enter w-full max-w-md rounded-2xl border border-slate-800 bg-[#0E1524] p-6 sm:p-8">
         <div className="flex items-center justify-between gap-4">
           <GameGlyph gameId={game.id} className="h-12 w-12 shrink-0" />

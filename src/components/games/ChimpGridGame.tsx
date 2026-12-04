@@ -358,7 +358,9 @@ export const ChimpGridGame: React.FC<MiniGameProps> = ({
 
       {/* Interactive Chimp Grid */}
       <div
-        className={`grid w-full max-w-[360px] rounded-2xl border border-slate-800/90 bg-[#0D1422] p-2.5 touch-manipulation sm:max-w-[430px] sm:p-4 ${gridGapClass} ${
+        className={`grid w-full max-w-[360px] rounded-2xl border border-slate-800/90 bg-[#0D1422] p-2.5 sm:max-w-[430px] sm:p-4 ${
+          !paused ? 'touch-none' : ''
+        } ${gridGapClass} ${
           shakeBoard ? 'animate-lumen-shake' : ''
         }`}
         style={{

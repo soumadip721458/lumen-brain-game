@@ -619,7 +619,11 @@ export const LaserBounceGame: React.FC<MiniGameProps> = ({
       </div>
 
       {/* Neon Optical Grid Chamber */}
-      <div className="relative aspect-square w-full max-w-[360px] rounded-2xl border border-slate-800/90 bg-[#0B1220] p-2 shadow-[0_0_40px_rgba(34,211,238,0.08)] touch-manipulation sm:max-w-[430px] sm:p-3">
+      <div
+        className={`relative aspect-square w-full max-w-[360px] rounded-2xl border border-slate-800/90 bg-[#0B1220] p-2 shadow-[0_0_40px_rgba(34,211,238,0.08)] sm:max-w-[430px] sm:p-3 ${
+          !paused ? 'touch-none' : ''
+        }`}
+      >
         {/* Inner Coordinate Wrapper (aligned 1:1 with SVG Laser Layer) */}
         <div className="relative h-full w-full">
           {/* Interactive Tile Layer */}

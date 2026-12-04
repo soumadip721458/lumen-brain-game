@@ -1937,7 +1937,7 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
    * ============================================================================ */
   if (stage === 'lobby') {
     return (
-      <div className="min-h-[100dvh] w-full overflow-x-hidden bg-[#080C14] text-slate-100 pt-safe">
+      <div className="min-h-[100dvh] w-full overflow-x-clip bg-[#080C14] text-slate-100 pt-safe">
         <div className="mx-auto flex w-full max-w-5xl flex-col px-4 pt-4 pb-nav-safe sm:px-8 sm:pt-7">
           {/* Header Row */}
           <header className="flex flex-wrap items-center justify-between gap-3">
@@ -3154,8 +3154,8 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
     const showSeededOpponentStrip = isSeededBattleRun && incomingBattleSeed !== null;
 
     return (
-      <div className="min-h-[100dvh] w-full overflow-x-hidden bg-[#080C14] text-slate-100 pt-safe pb-safe touch-manipulation overscroll-y-none select-none">
-        <div className="mx-auto flex w-full max-w-3xl flex-col px-4 pt-4 pb-16 sm:px-6 sm:pt-6">
+      <div className="min-h-[100dvh] w-full overflow-x-clip bg-[#080C14] text-slate-100 pt-safe pb-safe select-none">
+        <div className="mx-auto flex w-full max-w-3xl flex-col px-4 pt-4 pb-24 sm:px-6 sm:pt-6">
           {/* Top Exam HUD */}
           <header className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex items-center gap-2">
@@ -3771,7 +3771,7 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
     : liveSoloSummary.wrongCount + liveSoloSummary.skippedCount;
 
   return (
-    <div className="min-h-[100dvh] w-full overflow-x-hidden bg-[#080C14] text-slate-100 pt-safe">
+    <div className="min-h-[100dvh] w-full overflow-x-clip bg-[#080C14] text-slate-100 pt-safe">
       <div className="mx-auto flex w-full max-w-4xl flex-col px-4 pt-4 pb-nav-safe sm:px-8 sm:pt-7">
         {/* Top Row */}
         <header className="flex flex-wrap items-center justify-between gap-3">

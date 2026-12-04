@@ -549,7 +549,7 @@ export const ProfileAnalyticsView: React.FC<ProfileAnalyticsViewProps> = ({
     rank.nextRankThreshold !== null ? Math.max(0, rank.nextRankThreshold - analytics.brainIndex) : 0;
 
   return (
-    <div className="min-h-[100dvh] w-full overflow-x-hidden bg-[#080C14] pt-safe">
+    <div className="min-h-[100dvh] w-full overflow-x-clip bg-[#080C14] pt-safe">
       <div className="mx-auto max-w-5xl px-4 pt-5 pb-nav-safe sm:px-8 sm:pt-7">
         {/* Top Navigation Row */}
         <div className="flex flex-wrap items-center justify-between gap-3">
