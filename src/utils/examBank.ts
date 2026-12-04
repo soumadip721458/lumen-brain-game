@@ -8,11 +8,87 @@ import {
   sanitizeDisplayText,
   verifyIntegritySeal,
 } from './security';
+import {
+  ExamMathTemplateId,
+  MATH_CHAPTERS,
+  MathChapterDef,
+  MathChapterId,
+  arrangeWithoutAdjacentTemplates,
+  generateDynamicExamMathQuestions,
+  getMathChapterDef,
+  recordRecentExamMathTemplates,
+} from './examMathGenerators';
+
+import {
+  ALL_TOPIC_GK_QUESTIONS,
+  GK_TOPICS,
+  GkTopicDef,
+  GkTopicId,
+  LiveCurrentAffairsCache,
+  fetchAndCacheLiveCurrentAffairs,
+  generateDynamicExamGkQuestions,
+  getCachedLiveCurrentAffairs,
+  getGkTopicDef,
+  getTopicGkQuestions,
+  recordRecentExamGkIds,
+} from './examGkBank';
+
+import {
+  GroupExamPeerMessage,
+  GroupParticipantSnapshot,
+  GroupRoomFormat,
+  GroupSubjectScore,
+  MAX_GROUP_ROOM_PARTICIPANTS,
+  OFFICIAL_EXAM_PATTERNS,
+  OfficialExamPattern,
+  OfficialExamSection,
+  OfficialSectionSubject,
+  SubjectBreakdownItem,
+  computeSubjectWiseBreakdown,
+  getOfficialExamPattern,
+  sortGroupLeaderboard,
+  validateGroupExamPeerMessage,
+} from './examOfficialPatterns';
+import {
+  EXPANDED_SCIENCE_QUESTIONS,
+  SSC_GD_ENGLISH_QUESTIONS,
+} from './examScienceEnglishBank';
+
+export {
+  GK_TOPICS,
+  MATH_CHAPTERS,
+  MAX_GROUP_ROOM_PARTICIPANTS,
+  OFFICIAL_EXAM_PATTERNS,
+  computeSubjectWiseBreakdown,
+  fetchAndCacheLiveCurrentAffairs,
+  getCachedLiveCurrentAffairs,
+  getGkTopicDef,
+  getMathChapterDef,
+  getOfficialExamPattern,
+  sortGroupLeaderboard,
+  validateGroupExamPeerMessage,
+};
+export type {
+  GkTopicDef,
+  GkTopicId,
+  GroupExamPeerMessage,
+  GroupParticipantSnapshot,
+  GroupRoomFormat,
+  GroupSubjectScore,
+  LiveCurrentAffairsCache,
+  MathChapterDef,
+  MathChapterId,
+  OfficialExamPattern,
+  OfficialExamSection,
+  OfficialSectionSubject,
+  SubjectBreakdownItem,
+};
 
 export type ExamTargetId = 'all' | 'ssc-gd' | 'agniveer-gd' | 'kp' | 'wbp';
 export type ExamSubjectId = 'all' | 'gk' | 'math' | 'reasoning' | 'science';
 export type CoreSubjectId = Exclude<ExamSubjectId, 'all'>;
-export type ExamModeId = 'sprint' | 'mock';
+export type QuestionSubjectId = CoreSubjectId | 'english';
+export type ExamModeId = 'sprint' | 'mock' | 'official';
 export type ExamDifficulty = 'basic' | 'moderate' | 'hard';
 
 export const SEEN_EXAM_QUESTIONS_KEY = 'lumen_seen_exam_questions';
@@ -31,7 +107,7 @@ export interface ExamTargetDef {
 }
 
 export interface ExamSubjectDef {
-  id: ExamSubjectId;
+  id: ExamSubjectId | 'english';
   labelEn: string;
   labelBn: string;
   shortEn: string;
@@ -41,7 +117,9 @@ export interface ExamSubjectDef {
 
 export interface ExamQuestion {
   id: string;
-  subject: CoreSubjectId;
+  subject: QuestionSubjectId;
+  sectionCode?: 'A' | 'B' | 'C' | 'D';
+  templateId?: string;
   difficulty: ExamDifficulty;
   exams: Exclude<ExamTargetId, 'all'>[];
   questionEn: string;
@@ -256,13 +334,30 @@ export const EXAM_MODE_CONFIG: Record<
     negativePenalty: 0.25,
     defaultNegativeMarking: true,
   },
+  official: {
+    questionCount: 50,
+    durationSeconds: 3600, // 60 minutes (overridden per exam via getOfficialExamPattern)
+    marksPerCorrect: 2,
+    negativePenalty: 0.5,
+    defaultNegativeMarking: true,
+  },
 };
 
 export function getExamTargetDef(id: ExamTargetId): ExamTargetDef {
   return EXAM_TARGETS.find((e) => e.id === id) ?? EXAM_TARGETS[0];
 }
 
-export function getExamSubjectDef(id: ExamSubjectId): ExamSubjectDef {
+const ENGLISH_SUBJECT_DEF: ExamSubjectDef = {
+  id: 'english',
+  labelEn: 'English & Comprehension (SSC GD)',
+  labelBn: 'ইংরেজি ও বোধপরীক্ষণ (SSC GD)',
+  shortEn: 'English',
+  shortBn: 'ইংরেজি',
+  accentClass: 'text-sky-300',
+};
+
+export function getExamSubjectDef(id: ExamSubjectId | 'english'): ExamSubjectDef {
+  if (id === 'english') return ENGLISH_SUBJECT_DEF;
   return EXAM_SUBJECTS.find((s) => s.id === id) ?? EXAM_SUBJECTS[0];
 }
 
@@ -422,13 +517,29 @@ export function markExamQuestionsSeen(questionIds: string[]): void {
 
 export function getCategoryCoverageStats(
   examId: ExamTargetId,
-  subjectId: ExamSubjectId
+  subjectId: ExamSubjectId,
+  gkTopicId: GkTopicId = 'all'
 ): { totalCurated: number; seenCount: number; unseenCount: number; completionPct: number } {
-  const pool = CURATED_QUESTIONS.filter((q) => {
-    const subOk = subjectId === 'all' || q.subject === subjectId;
-    const examOk = examId === 'all' || q.exams.includes(examId);
-    return subOk && examOk;
-  });
+  let pool: ExamQuestion[];
+  if (subjectId === 'gk') {
+    pool = getTopicGkQuestions(gkTopicId);
+  } else if (subjectId === 'science') {
+    const curatedSci = CURATED_QUESTIONS.filter(
+      (q) => q.subject === 'science' && (examId === 'all' || q.exams.includes(examId))
+    );
+    pool = [...curatedSci, ...EXPANDED_SCIENCE_QUESTIONS];
+  } else if (subjectId === 'all') {
+    const curatedMatching = CURATED_QUESTIONS.filter(
+      (q) => examId === 'all' || q.exams.includes(examId)
+    );
+    pool = [...curatedMatching, ...ALL_TOPIC_GK_QUESTIONS, ...EXPANDED_SCIENCE_QUESTIONS];
+  } else {
+    pool = CURATED_QUESTIONS.filter((q) => {
+      const subOk = q.subject === subjectId;
+      const examOk = examId === 'all' || q.exams.includes(examId);
+      return subOk && examOk;
+    });
+  }
   const seen = getSeenExamQuestionIds();
   const seenCount = pool.filter((q) => seen.has(q.id)).length;
   const totalCurated = pool.length;
@@ -2180,256 +2291,18 @@ function generateProceduralMathQuestions(
   rng: SeededRandom,
   count: number,
   difficulty: ExamDifficulty,
-  excludedSignatures: Set<string>
+  excludedSignatures: Set<string>,
+  trackRecentHistory = true,
+  chapterId: MathChapterId = 'all'
 ): ExamQuestion[] {
-  const out: ExamQuestion[] = [];
-  const localSigs = new Set<string>();
-  const allExams: Exclude<ExamTargetId, 'all'>[] = ['ssc-gd', 'agniveer-gd', 'kp', 'wbp'];
-  const topicOrder = rng.shuffle([0, 1, 2, 3, 4, 5]);
-
-  for (let slot = 0; slot < count; slot++) {
-    const kind = topicOrder[slot % topicOrder.length];
-    let created: ExamQuestion | null = null;
-
-    for (let attempt = 0; attempt < 12; attempt++) {
-      let q: Omit<ExamQuestion, 'id'>;
-
-      if (kind === 0) {
-        if (difficulty === 'hard') {
-          const base = rng.pick([400, 500, 600, 800, 1000, 1200, 1500, 2000]);
-          const p1 = rng.pick([10, 20, 25]);
-          const p2 = rng.pick([10, 20]);
-          const after1 = base + (base * p1) / 100;
-          const ans = after1 - (after1 * p2) / 100;
-          const d = buildDistractors(rng, ans, [-40, -20, 20, 40, 60]);
-          q = {
-            subject: 'math',
-            difficulty: 'hard',
-            exams: allExams,
-            questionEn: `A price of ₹${base} is first increased by ${p1}% and then discounted by ${p2}%. What is the final price?`,
-            questionBn: `₹${base} মূল্যের একটি জিনিসের দাম প্রথমে ${p1}% বাড়িয়ে পরে ${p2}% ছাড় দেওয়া হলে চূড়ান্ত দাম কত হবে?`,
-            optionsEn: d.options.map((v) => `₹${v}`) as [string, string, string, string],
-            optionsBn: d.options.map((v) => `₹${v}`) as [string, string, string, string],
-            correctIndex: d.correctIndex,
-            explanationEn: `Step 1: +${p1}% of ${base} → ₹${after1}. Step 2: −${p2}% of ${after1} → ₹${ans}.`,
-            explanationBn: `ধাপ ১: ${base}-এ +${p1}% যোগ করলে ₹${after1}। ধাপ ২: ${after1}-এ ${p2}% ছাড় দিলে ₹${ans}।`,
-          };
-        } else {
-          const pct =
-            difficulty === 'moderate'
-              ? rng.pick([15, 35, 45, 55, 65, 75])
-              : rng.pick([10, 20, 25, 30, 40, 50]);
-          const base = rng.pick([120, 160, 200, 240, 280, 320, 360, 440, 520, 600, 720, 800, 960]);
-          const ans = (pct * base) / 100;
-          const d = buildDistractors(rng, ans, [-20, -10, 10, 15, 20, 30]);
-          q = {
-            subject: 'math',
-            difficulty,
-            exams: allExams,
-            questionEn: `Find the value of ${pct}% of ${base}.`,
-            questionBn: `${base}-এর ${pct}% এর মান কত?`,
-            optionsEn: d.options,
-            optionsBn: d.options,
-            correctIndex: d.correctIndex,
-            explanationEn: `Shortcut: (${pct} × ${base}) ÷ 100 = ${pct * base} ÷ 100 = ${ans}.`,
-            explanationBn: `শর্টকাট: (${pct} × ${base}) ÷ ১০০ = ${pct * base} ÷ ১০০ = ${ans}।`,
-          };
-        }
-      } else if (kind === 1) {
-        if (difficulty === 'hard') {
-          const cp = rng.pick([400, 500, 600, 800, 1000, 1200, 1400]);
-          const profitPct = rng.pick([15, 20, 25, 30]);
-          const sp = cp + (cp * profitPct) / 100;
-          const d = buildDistractors(rng, cp, [-100, -50, 50, 100, 150]);
-          const opts = d.options.map((v) => `₹${v}`) as [string, string, string, string];
-          q = {
-            subject: 'math',
-            difficulty: 'hard',
-            exams: allExams,
-            questionEn: `By selling an item for ₹${sp}, a shopkeeper earns a ${profitPct}% profit. Find the Cost Price (CP).`,
-            questionBn: `একটি দ্রব্য ₹${sp}-এ বিক্রি করে এক বিক্রেতার ${profitPct}% লাভ হয়। দ্রব্যটির ক্রয়মূল্য (CP) কত?`,
-            optionsEn: opts,
-            optionsBn: opts,
-            correctIndex: d.correctIndex,
-            explanationEn: `Shortcut: CP = (SP × 100) / (100 + Profit%) = (${sp} × 100) / ${100 + profitPct} = ₹${cp}.`,
-            explanationBn: `শর্টকাট: ক্রয়মূল্য = (বিক্রয়মূল্য × ১০০) / (১০০ + লাভ%) = (${sp} × ১০০) / ${100 + profitPct} = ₹${cp}।`,
-          };
-        } else {
-          const cp = rng.pick([200, 250, 300, 400, 500, 600, 800, 1000]);
-          const profitPct = rng.pick([10, 15, 20, 25, 30, 40]);
-          const sp = cp + (cp * profitPct) / 100;
-          const d = buildDistractors(rng, profitPct, [-5, 5, 10, -10, 15], '%');
-          q = {
-            subject: 'math',
-            difficulty,
-            exams: allExams,
-            questionEn: `An article bought for ₹${cp} is sold for ₹${sp}. What is the profit percentage?`,
-            questionBn: `একটি দ্রব্য ₹${cp}-এ কিনে ₹${sp}-এ বিক্রি করলে শতকরা লাভ কত হবে?`,
-            optionsEn: d.options,
-            optionsBn: d.options,
-            correctIndex: d.correctIndex,
-            explanationEn: `Profit = ${sp} − ${cp} = ₹${sp - cp}. Profit % = (${sp - cp} / ${cp}) × 100 = ${profitPct}%.`,
-            explanationBn: `লাভ = ${sp} − ${cp} = ₹${sp - cp}। শতকরা লাভ = (${sp - cp} ÷ ${cp}) × ১০০ = ${profitPct}%।`,
-          };
-        }
-      } else if (kind === 2) {
-        if (difficulty === 'hard') {
-          const p = rng.pick([1000, 2000, 3000, 4000, 5000, 6000, 8000]);
-          const r = rng.pick([10, 20]);
-          const eff = r * 2 + (r * r) / 100;
-          const ci = (p * eff) / 100;
-          const d = buildDistractors(rng, ci, [-60, -40, 40, 60, 100]);
-          const opts = d.options.map((v) => `₹${v}`) as [string, string, string, string];
-          q = {
-            subject: 'math',
-            difficulty: 'hard',
-            exams: allExams,
-            questionEn: `Find the Compound Interest on ₹${p} at ${r}% per annum for 2 years.`,
-            questionBn: `বার্ষিক ${r}% হারে ₹${p} টাকার ২ বছরের চক্রবৃদ্ধি সুদ কত হবে?`,
-            optionsEn: opts,
-            optionsBn: opts,
-            correctIndex: d.correctIndex,
-            explanationEn: `2-Year CI Effective Rate = ${r} + ${r} + (${r}×${r})/100 = ${eff}%. CI = ${eff}% of ${p} = ₹${ci}.`,
-            explanationBn: `২ বছরের কার্যকর হার = ${r} + ${r} + (${r}×${r})/১০০ = ${eff}%। সুদ = ${p}-এর ${eff}% = ₹${ci}।`,
-          };
-        } else {
-          const p = rng.pick([1000, 1500, 2000, 2500, 3000, 4000, 5000, 6000]);
-          const r = rng.pick([4, 5, 6, 8, 10, 12]);
-          const t = difficulty === 'moderate' ? rng.pick([3, 4, 5]) : rng.pick([2, 3, 4]);
-          const si = (p * r * t) / 100;
-          const d = buildDistractors(rng, si, [-100, -50, 50, 100, 150, 200]);
-          const opts = d.options.map((v) => `₹${v}`) as [string, string, string, string];
-          q = {
-            subject: 'math',
-            difficulty,
-            exams: allExams,
-            questionEn: `Find the Simple Interest on ₹${p} at ${r}% per annum for ${t} years.`,
-            questionBn: `বার্ষিক ${r}% সরল সুদের হারে ₹${p}-এর ${t} বছরের সুদ কত হবে?`,
-            optionsEn: opts,
-            optionsBn: opts,
-            correctIndex: d.correctIndex,
-            explanationEn: `Formula: SI = (P × R × T) / 100 = (${p} × ${r} × ${t}) / 100 = ₹${si}.`,
-            explanationBn: `সূত্র: সরল সুদ = (P × R × T) / ১০০ = (${p} × ${r} × ${t}) / ১০০ = ₹${si}।`,
-          };
-        }
-      } else if (kind === 3) {
-        const kmh = rng.pick([36, 54, 72, 90, 108]);
-        const mps = (kmh * 5) / 18;
-        const trainLen = rng.pick([120, 150, 180, 200]);
-        const secsMod = rng.pick([14, 16, 18, 20, 24]);
-        const platformLen = mps * secsMod - trainLen;
-        if ((difficulty === 'hard' || difficulty === 'moderate') && platformLen >= 60) {
-          const d = buildDistractors(rng, platformLen, [-40, -20, 20, 40, 60]);
-          q = {
-            subject: 'math',
-            difficulty,
-            exams: allExams,
-            questionEn: `A ${trainLen} m long train running at ${kmh} km/h crosses a platform in ${secsMod} seconds. Find the length of the platform.`,
-            questionBn: `${trainLen} মিটার দীর্ঘ একটি ট্রেন ঘণ্টায় ${kmh} কিমি বেগে ${secsMod} সেকেন্ডে একটি প্ল্যাটফর্ম অতিক্রম করে। প্ল্যাটফর্মের দৈর্ঘ্য কত?`,
-            optionsEn: d.options.map((v) => `${v} m`) as [string, string, string, string],
-            optionsBn: d.options.map((v) => `${v} মিটার`) as [string, string, string, string],
-            correctIndex: d.correctIndex,
-            explanationEn: `Speed = ${kmh} × 5/18 = ${mps} m/s. Total Distance = ${mps} × ${secsMod} = ${mps * secsMod} m. Platform = ${mps * secsMod} − ${trainLen} = ${platformLen} m.`,
-            explanationBn: `বেগ = ${kmh} × ৫/১৮ = ${mps} মি/সে। মোট দূরত্ব = ${mps} × ${secsMod} = ${mps * secsMod} মিটার। প্ল্যাটফর্ম = ${mps * secsMod} − ${trainLen} = ${platformLen} মিটার।`,
-          };
-        } else {
-          const secs = rng.pick([6, 8, 10, 12, 15, 18]);
-          const length = mps * secs;
-          const d = buildDistractors(rng, length, [-30, -20, 20, 30, 40, 50]);
-          q = {
-            subject: 'math',
-            difficulty: 'basic',
-            exams: allExams,
-            questionEn: `A train running at ${kmh} km/h crosses an electric pole in ${secs} seconds. What is the length of the train?`,
-            questionBn: `ঘণ্টায় ${kmh} কিমি বেগে ধাবমান একটি ট্রেন ${secs} সেকেন্ডে একটি ইলেকট্রিক পোস্ট অতিক্রম করে। ট্রেনটির দৈর্ঘ্য কত?`,
-            optionsEn: d.options.map((v) => `${v} m`) as [string, string, string, string],
-            optionsBn: d.options.map((v) => `${v} মিটার`) as [string, string, string, string],
-            correctIndex: d.correctIndex,
-            explanationEn: `Shortcut: ${kmh} km/h = ${kmh} × (5/18) = ${mps} m/s. Length = Speed × Time = ${mps} × ${secs} = ${length} m.`,
-            explanationBn: `শর্টকাট: ${kmh} কিমি/ঘণ্টা = ${kmh} × (৫/১৮) = ${mps} মি/সে। দৈর্ঘ্য = বেগ × সময় = ${mps} × ${secs} = ${length} মিটার।`,
-          };
-        }
-      } else if (kind === 4) {
-        const pairs: Array<[number, number, number]> =
-          difficulty === 'hard'
-            ? [
-                [15, 30, 10],
-                [18, 36, 12],
-                [24, 40, 15],
-                [20, 30, 12],
-                [12, 36, 9],
-                [21, 28, 12],
-                [30, 60, 20],
-              ]
-            : [
-                [10, 15, 6],
-                [12, 24, 8],
-                [6, 12, 4],
-                [15, 30, 10],
-                [12, 36, 9],
-                [20, 30, 12],
-              ];
-        const [a, b, together] = rng.pick(pairs);
-        const d = buildDistractors(rng, together, [-2, -1, 1, 2, 3, 4]);
-        q = {
-          subject: 'math',
-          difficulty,
-          exams: allExams,
-          questionEn: `A can complete a work in ${a} days and B can complete it in ${b} days. In how many days can A and B finish it together?`,
-          questionBn: `A একটি কাজ ${a} দিনে এবং B ওই কাজটি ${b} দিনে করতে পারে। দুজনে একত্রে কাজটি কত দিনে শেষ করবে?`,
-          optionsEn: d.options.map((v) => `${v} days`) as [string, string, string, string],
-          optionsBn: d.options.map((v) => `${v} দিন`) as [string, string, string, string],
-          correctIndex: d.correctIndex,
-          explanationEn: `Shortcut Formula: (A × B) / (A + B) = (${a} × ${b}) / (${a} + ${b}) = ${a * b} / ${a + b} = ${together} days.`,
-          explanationBn: `শর্টকাট সূত্র: (A × B) / (A + B) = (${a} × ${b}) / (${a} + ${b}) = ${a * b} / ${a + b} = ${together} দিন।`,
-        };
-      } else {
-        const a = rng.pick([2, 3, 4, 5, 6]);
-        const b = rng.pick([3, 5, 7, 8]);
-        const unit =
-          difficulty === 'hard'
-            ? rng.pick([75, 95, 115, 125, 140, 160])
-            : rng.pick([40, 50, 60, 80, 100, 120]);
-        const total = (a + b) * unit;
-        const diffOrLarge =
-          difficulty === 'hard' ? Math.abs(b - a) * unit || unit : Math.max(a, b) * unit;
-        const askDiff = difficulty === 'hard' && a !== b;
-        const d = buildDistractors(rng, diffOrLarge, [-unit, unit, -40, 40, 80]);
-        const opts = d.options.map((v) => `₹${v}`) as [string, string, string, string];
-        q = {
-          subject: 'math',
-          difficulty,
-          exams: allExams,
-          questionEn: askDiff
-            ? `₹${total} is divided between Ram and Shyam in the ratio ${a} : ${b}. What is the difference between their shares?`
-            : `₹${total} is divided between Ram and Shyam in the ratio ${a} : ${b}. What is the larger share?`,
-          questionBn: askDiff
-            ? `₹${total} রাম ও শ্যামের মধ্যে ${a} : ${b} অনুপাতে ভাগ করা হলে, তাদের দুজনের ভাগের পার্থক্য কত টাকা?`
-            : `₹${total} রাম ও শ্যামের মধ্যে ${a} : ${b} অনুপাতে ভাগ করা হলে, বড় ভাগটি কত টাকা হবে?`,
-          optionsEn: opts,
-          optionsBn: opts,
-          correctIndex: d.correctIndex,
-          explanationEn: askDiff
-            ? `Total parts = ${a + b}. 1 part = ${total} ÷ ${a + b} = ₹${unit}. Difference = |${a} − ${b}| × ${unit} = ₹${diffOrLarge}.`
-            : `Total parts = ${a + b}. 1 part = ${total} ÷ ${a + b} = ₹${unit}. Larger share = ${Math.max(a, b)} × ${unit} = ₹${diffOrLarge}.`,
-          explanationBn: askDiff
-            ? `মোট ভাগ = ${a + b}। ১ ভাগ = ${total} ÷ ${a + b} = ₹${unit}। পার্থক্য = |${a} − ${b}| × ${unit} = ₹${diffOrLarge}।`
-            : `মোট ভাগ = ${a + b}। ১ ভাগ = ${total} ÷ ${a + b} = ₹${unit}। বড় ভাগ = ${Math.max(a, b)} × ${unit} = ₹${diffOrLarge}।`,
-        };
-      }
-
-      const sig = `proc-math-h-${hashQuestionSignature(q.questionEn)}`;
-      if (!localSigs.has(sig) && (!excludedSignatures.has(sig) || attempt >= 9)) {
-        localSigs.add(sig);
-        created = { id: sig, ...q };
-        break;
-      }
-    }
-
-    if (created) out.push(created);
-  }
-
-  return out;
+  return generateDynamicExamMathQuestions(
+    rng,
+    count,
+    difficulty,
+    excludedSignatures,
+    trackRecentHistory,
+    chapterId
+  );
 }
 
 /* ============================================================================
@@ -3426,6 +3299,8 @@ function difficultyDistance(qDiff: ExamDifficulty, targetDiff: ExamDifficulty): 
 export function generateExamPaper(params: {
   examId: ExamTargetId;
   subjectId: ExamSubjectId;
+  mathChapterId?: MathChapterId;
+  gkTopicId?: GkTopicId;
   mode: ExamModeId;
   seed: string;
   examLevel?: number;
@@ -3435,6 +3310,8 @@ export function generateExamPaper(params: {
   const {
     examId,
     subjectId,
+    mathChapterId = 'all',
+    gkTopicId = 'all',
     mode,
     seed,
     examLevel = 1,
@@ -3442,26 +3319,33 @@ export function generateExamPaper(params: {
     avoidSeen = true,
   } = params;
 
+  const activeMathChapter: MathChapterId = subjectId === 'math' ? mathChapterId : 'all';
+  const activeGkTopic: GkTopicId = subjectId === 'gk' ? gkTopicId : 'all';
   const targetDifficulty = getDifficultyForExamLevel(examLevel);
+  const seedChapterTag = activeMathChapter === 'all' ? '' : `:ch-${activeMathChapter}`;
+  const seedGkTag = activeGkTopic === 'all' ? '' : `:gk-${activeGkTopic}`;
   const rng = new SeededRandom(
-    `exam-v3:${examId}:${subjectId}:${mode}:lv${examLevel}:${seed}`
+    `exam-v3:${examId}:${subjectId}${seedChapterTag}${seedGkTag}:${mode}:lv${examLevel}:${seed}`
   );
   const neededCount = questionCountOverride ?? EXAM_MODE_CONFIG[mode].questionCount;
 
   // Zero-repetition handling (solo mode only so 1v1 seeds stay 100% identical across devices)
   let seenIds = avoidSeen ? getSeenExamQuestionIds() : new Set<string>();
   if (avoidSeen) {
-    const categoryCurated = CURATED_QUESTIONS.filter((q) => {
-      const subOk = subjectId === 'all' || q.subject === subjectId;
-      const examOk = examId === 'all' || q.exams.includes(examId);
-      return subOk && examOk;
-    });
+    const categoryCurated =
+      subjectId === 'gk'
+        ? getTopicGkQuestions(activeGkTopic)
+        : CURATED_QUESTIONS.filter((q) => {
+            const subOk = subjectId === 'all' || q.subject === subjectId;
+            const examOk = examId === 'all' || q.exams.includes(examId);
+            return subOk && examOk;
+          });
     const seenInCategory = categoryCurated.filter((q) => seenIds.has(q.id));
     if (
       categoryCurated.length > 0 &&
       seenInCategory.length / categoryCurated.length >= 0.9
     ) {
-      // 90%+ of this category's curated bank completed -> refresh only this category's static IDs
+      // 90%+ of this category/topic bank completed -> refresh only this category's IDs
       const nextSeen = new Set(seenIds);
       for (const q of categoryCurated) {
         nextSeen.delete(q.id);
@@ -3472,10 +3356,17 @@ export function generateExamPaper(params: {
   }
 
   const excludedProc = avoidSeen ? seenIds : new Set<string>();
-  const mathBatchSize = subjectId === 'math' ? Math.max(24, neededCount + 8) : 16;
+  const mathBatchSize = subjectId === 'math' ? Math.max(neededCount + 8, 24) : 20;
   const rsnBatchSize = subjectId === 'reasoning' ? Math.max(24, neededCount + 8) : 18;
 
-  const procMath = generateProceduralMathQuestions(rng, mathBatchSize, targetDifficulty, excludedProc);
+  const procMath = generateProceduralMathQuestions(
+    rng,
+    mathBatchSize,
+    targetDifficulty,
+    excludedProc,
+    avoidSeen,
+    activeMathChapter
+  );
   const procReasoning = generateProceduralReasoningQuestions(
     rng,
     rsnBatchSize,
@@ -3514,7 +3405,74 @@ export function generateExamPaper(params: {
 
   let selected: ExamQuestion[] = [];
 
-  if (subjectId === 'reasoning') {
+  if (subjectId === 'math') {
+    if (activeMathChapter !== 'all') {
+      // Strictly serve ALL questions from the selected single math chapter (non-repeating)
+      for (const q of procMath) {
+        if (selected.length >= neededCount) break;
+        tryPushUnique(selected, q);
+      }
+      // Top up if needed with extra randomized variations from the same chapter
+      if (selected.length < neededCount) {
+        const extra = generateProceduralMathQuestions(
+          rng,
+          neededCount - selected.length + 12,
+          targetDifficulty,
+          new Set<string>(),
+          false,
+          activeMathChapter
+        );
+        for (const q of extra) {
+          if (selected.length >= neededCount) break;
+          tryPushUnique(selected, q);
+        }
+      }
+      selected = arrangeWithoutAdjacentTemplates(selected, rng);
+    } else {
+      // All Chapters (Mixed): evenly spread across all 17 chapters before repeating any chapter
+      for (const q of procMath) {
+        if (selected.length >= neededCount) break;
+        tryPushUnique(selected, q);
+      }
+      if (selected.length < neededCount) {
+        const staticMath = sortCandidates(CURATED_QUESTIONS.filter((q) => q.subject === 'math'));
+        for (const q of staticMath) {
+          if (selected.length >= neededCount) break;
+          tryPushUnique(selected, q);
+        }
+      }
+      selected = arrangeWithoutAdjacentTemplates(selected, rng);
+    }
+  } else if (subjectId === 'gk') {
+    const topicGkBatch = generateDynamicExamGkQuestions(
+      rng,
+      neededCount,
+      targetDifficulty,
+      excludedProc,
+      avoidSeen,
+      activeGkTopic
+    );
+    for (const q of topicGkBatch) {
+      if (selected.length >= neededCount) break;
+      tryPushUnique(selected, q);
+    }
+
+    if (selected.length < neededCount) {
+      const fallbackGk =
+        activeGkTopic !== 'all'
+          ? rng.shuffle(getTopicGkQuestions(activeGkTopic))
+          : sortCandidates(CURATED_QUESTIONS.filter((q) => q.subject === 'gk'));
+      for (const q of fallbackGk) {
+        if (selected.length >= neededCount) break;
+        tryPushUnique(selected, q);
+      }
+    }
+
+    selected =
+      activeGkTopic === 'all'
+        ? arrangeWithoutAdjacentTemplates(selected, rng)
+        : rng.shuffle(selected);
+  } else if (subjectId === 'reasoning') {
     // Rich balanced blend: ~60% fresh procedural (across all 6 topics) + ~40% unseen static Reasoning
     const staticRsn = sortCandidates(CURATED_QUESTIONS.filter((q) => q.subject === 'reasoning'));
     const dynamicRsn = rng.shuffle(procReasoning);
@@ -3547,12 +3505,23 @@ export function generateExamPaper(params: {
           ? { gk: 0.35, math: 0.25, reasoning: 0.25, science: 0.15 }
           : { gk: 0.3, math: 0.25, reasoning: 0.25, science: 0.2 };
 
+    const dynamicGk = generateDynamicExamGkQuestions(
+      rng,
+      18,
+      targetDifficulty,
+      excludedProc,
+      avoidSeen,
+      'all'
+    );
     const staticGk = sortCandidates(CURATED_QUESTIONS.filter((q) => q.subject === 'gk'));
-    const staticSci = sortCandidates(CURATED_QUESTIONS.filter((q) => q.subject === 'science'));
+    const staticSci = sortCandidates([
+      ...CURATED_QUESTIONS.filter((q) => q.subject === 'science'),
+      ...EXPANDED_SCIENCE_QUESTIONS,
+    ]);
     const staticMath = sortCandidates(CURATED_QUESTIONS.filter((q) => q.subject === 'math'));
     const staticRsn = sortCandidates(CURATED_QUESTIONS.filter((q) => q.subject === 'reasoning'));
 
-    // Interleave procedural & static for math and reasoning so every mixed test has fresh variety
+    // Prioritize diverse topic-wise GK & procedural math/reasoning alongside unseen curated items
     const interleave = (a: ExamQuestion[], b: ExamQuestion[]): ExamQuestion[] => {
       const merged: ExamQuestion[] = [];
       const maxLen = Math.max(a.length, b.length);
@@ -3564,8 +3533,8 @@ export function generateExamPaper(params: {
     };
 
     const bySubject: Record<CoreSubjectId, ExamQuestion[]> = {
-      gk: staticGk,
-      math: interleave(rng.shuffle(procMath), staticMath),
+      gk: interleave(dynamicGk, staticGk),
+      math: interleave(procMath, staticMath),
       reasoning: interleave(rng.shuffle(procReasoning), staticRsn),
       science: staticSci,
     };
@@ -3580,17 +3549,26 @@ export function generateExamPaper(params: {
       }
     }
 
-    const fallbackPool = sortCandidates([...CURATED_QUESTIONS, ...procMath, ...procReasoning]);
+    const fallbackPool = sortCandidates([
+      ...CURATED_QUESTIONS,
+      ...EXPANDED_SCIENCE_QUESTIONS,
+      ...dynamicGk,
+      ...procMath,
+      ...procReasoning,
+    ]);
     for (const q of fallbackPool) {
       if (selected.length >= neededCount) break;
       tryPushUnique(selected, q);
     }
 
-    selected = rng.shuffle(selected);
+    selected = arrangeWithoutAdjacentTemplates(selected, rng);
   } else {
-    const allPool = [...CURATED_QUESTIONS, ...procMath, ...procReasoning].filter(
-      (q) => q.subject === subjectId
-    );
+    const allPool = [
+      ...CURATED_QUESTIONS,
+      ...EXPANDED_SCIENCE_QUESTIONS,
+      ...procMath,
+      ...procReasoning,
+    ].filter((q) => q.subject === subjectId);
     const prioritized = sortCandidates(allPool);
     for (const q of prioritized) {
       if (selected.length >= neededCount) break;
@@ -3599,7 +3577,178 @@ export function generateExamPaper(params: {
     selected = rng.shuffle(selected);
   }
 
+  if (avoidSeen) {
+    const mathTemplateIds = selected
+      .filter((q) => q.subject === 'math' && q.templateId)
+      .map((q) => q.templateId as ExamMathTemplateId);
+    if (mathTemplateIds.length > 0) {
+      recordRecentExamMathTemplates(mathTemplateIds);
+    }
+    const gkIds = selected
+      .filter((q) => q.subject === 'gk' && (q.id.startsWith('gk-t-') || q.id.startsWith('gk-live-')))
+      .map((q) => q.id);
+    if (gkIds.length > 0) {
+      recordRecentExamGkIds(gkIds);
+    }
+  }
+
   return selected.map((q) => shuffleQuestionOptions(q, rng));
+}
+
+/**
+ * Generates an authentic, section-ordered Official Full Exam Mock Paper:
+ * - Agniveer GD (50 Qs · 100M): Sec A GK(15), Sec B Science(15), Sec C Math(15), Sec D Reasoning(5)
+ * - SSC GD (80 Qs · 160M): Sec A GK(20), Sec B Math(20), Sec C Reasoning(20), Sec D English(20)
+ * - KP / WBP (100 Qs · 100M): Sec A GK(40), Sec B Math(30), Sec C Reasoning(30)
+ *
+ * When `avoidSeen === false` (Group Exam Room / Seeded Challenge), zero localStorage/sessionStorage
+ * state is read so 2–30 candidates receive the 100% EXACT same questions and option order.
+ */
+export function generateOfficialExamPaper(params: {
+  examId: ExamTargetId;
+  seed: string;
+  examLevel?: number;
+  avoidSeen?: boolean;
+}): ExamQuestion[] {
+  const { examId, seed, examLevel = 1, avoidSeen = true } = params;
+  const pattern = getOfficialExamPattern(examId);
+  const targetDifficulty = getDifficultyForExamLevel(examLevel);
+  const seenIds = avoidSeen ? getSeenExamQuestionIds() : new Set<string>();
+  const excludedSet = avoidSeen ? seenIds : new Set<string>();
+
+  const usedIds = new Set<string>();
+  const usedPrompts = new Set<string>();
+
+  const pickUniqueFromPool = (
+    pool: ExamQuestion[],
+    limit: number,
+    secCode: 'A' | 'B' | 'C' | 'D'
+  ): ExamQuestion[] => {
+    const picked: ExamQuestion[] = [];
+    for (const q of pool) {
+      if (picked.length >= limit) break;
+      const sig = getQuestionSignature(q);
+      const promptKey = hashQuestionSignature(q.questionEn);
+      if (usedIds.has(sig) || usedPrompts.has(promptKey)) continue;
+      usedIds.add(sig);
+      usedPrompts.add(promptKey);
+      picked.push({ ...q, sectionCode: secCode });
+    }
+    return picked;
+  };
+
+  const sortSectionCandidates = (list: ExamQuestion[], secRng: SeededRandom): ExamQuestion[] => {
+    const shuffled = secRng.shuffle(list);
+    return [...shuffled].sort((a, b) => {
+      const aSeen = avoidSeen && seenIds.has(getQuestionSignature(a)) ? 1 : 0;
+      const bSeen = avoidSeen && seenIds.has(getQuestionSignature(b)) ? 1 : 0;
+      if (aSeen !== bSeen) return aSeen - bSeen;
+      const aDiff = difficultyDistance(a.difficulty, targetDifficulty);
+      const bDiff = difficultyDistance(b.difficulty, targetDifficulty);
+      return aDiff - bDiff;
+    });
+  };
+
+  const fullPaper: ExamQuestion[] = [];
+
+  for (const section of pattern.sections) {
+    const secRng = new SeededRandom(
+      `official-v1:${pattern.examId}:${section.code}:${section.subject}:lv${examLevel}:${seed}`
+    );
+    let secQuestions: ExamQuestion[] = [];
+
+    if (section.subject === 'gk') {
+      const topicGk = generateDynamicExamGkQuestions(
+        secRng,
+        section.questionCount + 6,
+        targetDifficulty,
+        excludedSet,
+        avoidSeen,
+        'all'
+      );
+      const staticGk = sortSectionCandidates(
+        CURATED_QUESTIONS.filter((q) => q.subject === 'gk'),
+        secRng
+      );
+      secQuestions = pickUniqueFromPool(
+        [...topicGk, ...staticGk],
+        section.questionCount,
+        section.code
+      );
+      secQuestions = arrangeWithoutAdjacentTemplates(secQuestions, secRng);
+    } else if (section.subject === 'science') {
+      const sciencePool = sortSectionCandidates(
+        [
+          ...CURATED_QUESTIONS.filter((q) => q.subject === 'science'),
+          ...EXPANDED_SCIENCE_QUESTIONS,
+        ],
+        secRng
+      );
+      secQuestions = pickUniqueFromPool(sciencePool, section.questionCount, section.code);
+    } else if (section.subject === 'math') {
+      const procMath = generateProceduralMathQuestions(
+        secRng,
+        section.questionCount + 10,
+        targetDifficulty,
+        excludedSet,
+        avoidSeen,
+        'all'
+      );
+      const staticMath = sortSectionCandidates(
+        CURATED_QUESTIONS.filter((q) => q.subject === 'math'),
+        secRng
+      );
+      secQuestions = pickUniqueFromPool(
+        [...procMath, ...staticMath],
+        section.questionCount,
+        section.code
+      );
+      secQuestions = arrangeWithoutAdjacentTemplates(secQuestions, secRng);
+    } else if (section.subject === 'reasoning') {
+      const procRsn = generateProceduralReasoningQuestions(
+        secRng,
+        Math.max(section.questionCount + 6, 18),
+        targetDifficulty,
+        excludedSet
+      );
+      const staticRsn = sortSectionCandidates(
+        CURATED_QUESTIONS.filter((q) => q.subject === 'reasoning'),
+        secRng
+      );
+      const dynamicQuota = Math.ceil(section.questionCount * 0.55);
+      const merged: ExamQuestion[] = [
+        ...secRng.shuffle(procRsn).slice(0, dynamicQuota),
+        ...staticRsn,
+        ...procRsn,
+      ];
+      secQuestions = pickUniqueFromPool(merged, section.questionCount, section.code);
+      secQuestions = secRng.shuffle(secQuestions);
+    } else if (section.subject === 'english') {
+      const engPool = sortSectionCandidates(SSC_GD_ENGLISH_QUESTIONS, secRng);
+      secQuestions = pickUniqueFromPool(engPool, section.questionCount, section.code);
+    }
+
+    for (const q of secQuestions) {
+      fullPaper.push(shuffleQuestionOptions(q, secRng));
+    }
+  }
+
+  if (avoidSeen) {
+    const mathTemplateIds = fullPaper
+      .filter((q) => q.subject === 'math' && q.templateId)
+      .map((q) => q.templateId as ExamMathTemplateId);
+    if (mathTemplateIds.length > 0) {
+      recordRecentExamMathTemplates(mathTemplateIds);
+    }
+    const gkIds = fullPaper
+      .filter((q) => q.subject === 'gk' && (q.id.startsWith('gk-t-') || q.id.startsWith('gk-live-')))
+      .map((q) => q.id);
+    if (gkIds.length > 0) {
+      recordRecentExamGkIds(gkIds);
+    }
+  }
+
+  return fullPaper;
 }
 
 /* ============================================================================
@@ -3637,7 +3786,7 @@ export function buildExamChallengeUrl(payload: ExamChallengePayload): string {
   const player = sanitizeDisplayText(payload.challengerName, 'Aspirant', 22);
   const score = clampDecimal(payload.targetScore, 0, ANTI_CHEAT_BOUNDS.MAX_EXAM_SOLO_SCORE, 0);
   const acc = clampInt(payload.targetAccuracy, 0, 100, 0);
-  const modeCode = payload.mode === 'mock' ? 'm' : 's';
+  const modeCode = payload.mode === 'official' ? 'o' : payload.mode === 'mock' ? 'm' : 's';
 
   const canonical = `${examCode}|${modeCode}|${payload.subjectId}|${seed}|${player}|${score}|${acc}|${payload.negativeMarking ? 1 : 0}`;
   const sig = computeIntegritySeal(canonical, 'exam-ch');
@@ -3666,7 +3815,9 @@ export function buildExamWhatsAppShareUrl(
   const examDef = getExamTargetDef(payload.examId);
   const examName = lang === 'bn' ? examDef.labelBn : examDef.labelEn;
   const maxMarks =
-    EXAM_MODE_CONFIG[payload.mode].questionCount * EXAM_MODE_CONFIG[payload.mode].marksPerCorrect;
+    payload.mode === 'official'
+      ? getOfficialExamPattern(payload.examId).totalMarks
+      : EXAM_MODE_CONFIG[payload.mode].questionCount * EXAM_MODE_CONFIG[payload.mode].marksPerCorrect;
 
   const msg =
     lang === 'bn'
@@ -3689,7 +3840,8 @@ export function parseExamChallengeFromQuery(search: string): ExamChallengePayloa
     if (!examId) return null;
 
     const modeRaw = params.get('em');
-    const mode: ExamModeId = modeRaw === 'm' ? 'mock' : 'sprint';
+    const mode: ExamModeId =
+      modeRaw === 'o' ? 'official' : modeRaw === 'm' ? 'mock' : 'sprint';
 
     const rawSub = params.get('esub') as ExamSubjectId | null;
     const subjectId: ExamSubjectId = rawSub && VALID_SUBJECT_IDS.has(rawSub) ? rawSub : 'all';
@@ -3704,7 +3856,9 @@ export function parseExamChallengeFromQuery(search: string): ExamChallengePayloa
 
     const [scoreStr, accStr] = (params.get('esc') || '0,0').split(',');
     const maxMarks =
-      EXAM_MODE_CONFIG[mode].questionCount * EXAM_MODE_CONFIG[mode].marksPerCorrect;
+      mode === 'official'
+        ? getOfficialExamPattern(examId).totalMarks
+        : EXAM_MODE_CONFIG[mode].questionCount * EXAM_MODE_CONFIG[mode].marksPerCorrect;
     const targetScore = clampDecimal(Number.parseFloat(scoreStr), 0, maxMarks, 0);
     const targetAccuracy = clampInt(Number.parseInt(accStr || '0', 10), 0, 100, 0);
     const cleanSeed = seed.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
@@ -3714,7 +3868,7 @@ export function parseExamChallengeFromQuery(search: string): ExamChallengePayloa
     // Reject tampered signed challenge links
     const sig = params.get('esig');
     if (sig) {
-      const modeCode = mode === 'mock' ? 'm' : 's';
+      const modeCode = mode === 'official' ? 'o' : mode === 'mock' ? 'm' : 's';
       const canonical = `${exCode.toLowerCase()}|${modeCode}|${subjectId}|${cleanSeed}|${challengerName}|${targetScore}|${targetAccuracy}|${negativeMarking ? 1 : 0}`;
       if (!verifyIntegritySeal(canonical, sig, 'exam-ch')) {
         return null;
@@ -3761,15 +3915,25 @@ export function buildExamRoomWhatsAppUrl(
   roomCode: string,
   hostName: string,
   examId: ExamTargetId,
-  lang: Language
+  lang: Language,
+  roomFormat: GroupRoomFormat = 'official'
 ): string {
   const url = buildExamRoomInviteUrl(roomCode);
   const examDef = getExamTargetDef(examId);
   const examName = lang === 'bn' ? examDef.labelBn : examDef.labelEn;
+  const pattern = getOfficialExamPattern(examId);
+  const formatDescEn =
+    roomFormat === 'official'
+      ? `${pattern.totalQuestions}-Q · ${pattern.totalMarks}-Mark Full Mock`
+      : '10-Q Rapid Speed Battle';
+  const formatDescBn =
+    roomFormat === 'official'
+      ? `${pattern.totalQuestions} প্রশ্ন · ${pattern.totalMarks} নম্বরের পূর্ণাঙ্গ মক টেস্ট`
+      : '১০ প্রশ্নের দ্রুত স্পিড যুদ্ধ';
   const text =
     lang === 'bn'
-      ? `⚔️ লুমেন ১ বনাম ১ পরীক্ষা যুদ্ধ!\n${hostName} আপনাকে ${examName} (১০ প্রশ্ন) লাইভ যুদ্ধে আমন্ত্রণ জানিয়েছেন! রুম কোড: #${roomCode} 👇\n${url}`
-      : `⚔️ Lumen 1v1 Exam Battle!\n${hostName} invited you to a live 10-question ${examName} duel! Room Code: #${roomCode} 👇\n${url}`;
+      ? `👥 লুমেন গ্রুপ পরীক্ষা রুম!\n${hostName} আপনাকে ${examName} (${formatDescBn})-এ একই প্রশ্নপত্রে লাইভ পরীক্ষায় আমন্ত্রণ জানিয়েছেন! রুম কোড: #${roomCode} 👇\n${url}`
+      : `👥 Lumen Group Exam Room!\n${hostName} invited you to take the exact same ${examName} (${formatDescEn}) paper live! Room Code: #${roomCode} 👇\n${url}`;
   return `https://wa.me/?text=${encodeURIComponent(text)}`;
 }
 

@@ -5,19 +5,24 @@ import {
   ArrowRight,
   Award,
   BookOpen,
+  Bookmark,
   Check,
   CheckCircle2,
   Clock,
   Copy,
   Flame,
+  Globe,
   GraduationCap,
   Loader2,
+  Play,
+  RefreshCw,
   RotateCcw,
   Share2,
   Shield,
   SkipForward,
   Swords,
   Target,
+  Trash2,
   Trophy,
   Users,
   Volume2,
@@ -29,13 +34,11 @@ import { useLanguage } from '../context/LanguageContext';
 import { ExamStats } from '../types/game';
 import { generateRoomCode } from '../utils/battleEngine';
 import {
-  CoreSubjectId,
   EXAM_BATTLE_DURATION_SECONDS,
   EXAM_BATTLE_QUESTION_COUNT,
   EXAM_MODE_CONFIG,
   EXAM_SUBJECTS,
   EXAM_TARGETS,
-  ExamBattlePeerMessage,
   ExamBattleSeedPayload,
   ExamBattleSnapshot,
   ExamChallengePayload,
@@ -43,6 +46,17 @@ import {
   ExamQuestion,
   ExamSubjectId,
   ExamTargetId,
+  GK_TOPICS,
+  GkTopicId,
+  GroupExamPeerMessage,
+  GroupParticipantSnapshot,
+  GroupRoomFormat,
+  GroupSubjectScore,
+  LiveCurrentAffairsCache,
+  MATH_CHAPTERS,
+  MAX_GROUP_ROOM_PARTICIPANTS,
+  MathChapterId,
+  OfficialSectionSubject,
   PEER_EXAM_ROOM_PREFIX,
   buildExamBattleSeedUrl,
   buildExamBattleWhatsAppUrl,
@@ -52,27 +66,36 @@ import {
   buildExamWhatsAppShareUrl,
   calculateExamBattleQuestionScore,
   computeExamLevelInfo,
+  computeSubjectWiseBreakdown,
+  fetchAndCacheLiveCurrentAffairs,
   generateExamPaper,
+  generateOfficialExamPaper,
+  getCachedLiveCurrentAffairs,
   getCategoryCoverageStats,
   getExamSubjectDef,
   getExamTargetDef,
+  getGkTopicDef,
+  getMathChapterDef,
+  getOfficialExamPattern,
   getQuestionSignature,
   markExamQuestionsSeen,
+  sortGroupLeaderboard,
+  validateGroupExamPeerMessage,
 } from '../utils/examBank';
 import { generateSeedCode } from '../utils/rng';
 import {
-  ExamBattleAntiCheatTracker,
   SlidingWindowRateLimiter,
-  createExamBattleTracker,
-  validateExamBattlePeerMessage,
+  secureRandomToken,
 } from '../utils/security';
 import { soundEngine } from '../utils/sound';
+import { GroupExamLeaderboard, SubjectWiseScorecard } from './ExamGroupLeaderboard';
+import { ExamQuestionPalette } from './ExamQuestionPalette';
 import { LanguageToggle } from './LanguageToggle';
 import { OfflineMultiplayerDialog } from './OfflineMultiplayerDialog';
 
 export type ExamArenaStage = 'lobby' | 'playing' | 'result';
 type LobbyModeTab = 'solo' | 'battle';
-type ActiveRunKind = 'solo' | 'battle-p2p' | 'battle-seed';
+type ActiveRunKind = 'solo' | 'group-p2p' | 'battle-seed';
 
 interface ExamArenaFlowProps {
   playerName: string;
@@ -132,6 +155,31 @@ function createEmptyBattleSnapshot(name: string): ExamBattleSnapshot {
   };
 }
 
+function createInitialParticipant(
+  id: string,
+  name: string,
+  isHost: boolean,
+  totalQuestions: number,
+  maxMarks: number
+): GroupParticipantSnapshot {
+  return {
+    id,
+    name: name.trim() || (isHost ? 'Host' : 'Candidate'),
+    isHost,
+    score: 0,
+    maxMarks,
+    correctCount: 0,
+    wrongCount: 0,
+    answeredCount: 0,
+    totalQuestions,
+    accuracy: 0,
+    speedBonus: 0,
+    timeTakenSec: 0,
+    finished: false,
+    subjectScores: [],
+  };
+}
+
 export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
   playerName,
   examStats,
@@ -156,18 +204,24 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
   const [activeRunKind, setActiveRunKind] = useState<ActiveRunKind>('solo');
 
   const [selectedExam, setSelectedExam] = useState<ExamTargetId>(
-    () => initialBattleSeed?.examId ?? initialChallenge?.examId ?? 'all'
+    () => initialBattleSeed?.examId ?? initialChallenge?.examId ?? 'agniveer-gd'
   );
   const [selectedSubject, setSelectedSubject] = useState<ExamSubjectId>(
     () => initialBattleSeed?.subjectId ?? initialChallenge?.subjectId ?? 'all'
   );
+  const [selectedMathChapter, setSelectedMathChapter] = useState<MathChapterId>('all');
+  const [selectedGkTopic, setSelectedGkTopic] = useState<GkTopicId>('all');
+  const [liveCaCache, setLiveCaCache] = useState<LiveCurrentAffairsCache>(() =>
+    getCachedLiveCurrentAffairs()
+  );
+  const [syncingLiveCa, setSyncingLiveCa] = useState<boolean>(false);
   const [selectedMode, setSelectedMode] = useState<ExamModeId>(
-    () => initialChallenge?.mode ?? 'sprint'
+    () => initialChallenge?.mode ?? 'official'
   );
   const [negativeMarking, setNegativeMarking] = useState<boolean>(() =>
     initialChallenge
       ? initialChallenge.negativeMarking
-      : EXAM_MODE_CONFIG.sprint.defaultNegativeMarking
+      : EXAM_MODE_CONFIG.official.defaultNegativeMarking
   );
   const [activeChallenge, setActiveChallenge] = useState<ExamChallengePayload | null>(
     () => initialChallenge
@@ -191,26 +245,41 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
     speedBonus: number;
   } | null>(null);
   const [streak, setStreak] = useState<number>(0);
-  const [secondsLeft, setSecondsLeft] = useState<number>(EXAM_MODE_CONFIG.sprint.durationSeconds);
+  const [secondsLeft, setSecondsLeft] = useState<number>(3600);
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
 
-  // 1v1 Exam Battle (PeerJS 4-digit Room Code) state
+  // CBT Official Full Mock state (Question Palette, Mark for Review, Editable Selections)
+  const [cbtSelections, setCbtSelections] = useState<Map<number, number>>(() => new Map());
+  const [markedForReview, setMarkedForReview] = useState<Set<number>>(() => new Set());
+  const [paletteOpen, setPaletteOpen] = useState<boolean>(false);
+  const [submitConfirmOpen, setSubmitConfirmOpen] = useState<boolean>(false);
+  const [liveLeaderboardOpen, setLiveLeaderboardOpen] = useState<boolean>(false);
+
+  // Multi-Player Group Exam Room (PeerJS Star Topology, 2–30 candidates)
+  const localParticipantIdRef = useRef<string>(
+    `p-${secureRandomToken('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', 8)}`
+  );
+  const [groupRoomFormat, setGroupRoomFormat] = useState<GroupRoomFormat>('official');
+  const [activeGroupFormat, setActiveGroupFormat] = useState<GroupRoomFormat>('official');
   const [hostedRoomCode, setHostedRoomCode] = useState<string | null>(null);
+  const [joinedRoomCode, setJoinedRoomCode] = useState<string | null>(null);
   const [joinCodeInput, setJoinCodeInput] = useState<string>(initialRoomCode ?? '');
+  const [roomRole, setRoomRole] = useState<'none' | 'host' | 'guest'>('none');
   const [roomStatus, setRoomStatus] = useState<
-    'idle' | 'hosting' | 'joining' | 'connected' | 'error'
+    'idle' | 'hosting' | 'joining' | 'waiting-guest' | 'connected' | 'error'
   >('idle');
   const [roomError, setRoomError] = useState<string | null>(null);
   const [p2pConnected, setP2pConnected] = useState<boolean>(false);
+  const [groupParticipants, setGroupParticipants] = useState<GroupParticipantSnapshot[]>([]);
   const [opponentBattle, setOpponentBattle] = useState<ExamBattleSnapshot>(() =>
     createEmptyBattleSnapshot('Opponent')
   );
-  const [rematchStatus, setRematchStatus] = useState<'idle' | 'waiting' | 'incoming'>('idle');
   const [copiedRoomCode, setCopiedRoomCode] = useState<boolean>(false);
 
   // Result state
   const [lastXpEarned, setLastXpEarned] = useState<number>(0);
   const [reviewFilter, setReviewFilter] = useState<'all' | 'wrong'>('all');
+  const [reviewSectionFilter, setReviewSectionFilter] = useState<'all' | OfficialSectionSubject>('all');
   const [copiedLink, setCopiedLink] = useState<boolean>(false);
   const [coverageTick, setCoverageTick] = useState<number>(0);
 
@@ -218,22 +287,27 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
   const completedRef = useRef<boolean>(false);
   const questionStartMsRef = useRef<number>(Date.now());
   const peerRef = useRef<Peer | null>(null);
-  const connRef = useRef<DataConnection | null>(null);
+  const guestConnRef = useRef<DataConnection | null>(null);
+  const hostConnsRef = useRef<Map<string, DataConnection>>(new Map());
+  const hostPeerLimitersRef = useRef<Map<string, SlidingWindowRateLimiter>>(new Map());
+  const groupParticipantsRef = useRef<Map<string, GroupParticipantSnapshot>>(new Map());
+  const roomStartedRef = useRef<boolean>(false);
+  const groupSharedSeedRef = useRef<string>('');
   const joinTimeoutRef = useRef<number | null>(null);
   const selectedExamRef = useRef<ExamTargetId>(selectedExam);
   const selectedSubjectRef = useRef<ExamSubjectId>(selectedSubject);
+  const groupRoomFormatRef = useRef<GroupRoomFormat>(groupRoomFormat);
+  const negativeMarkingRef = useRef<boolean>(negativeMarking);
+  const hostedRoomCodeRef = useRef<string | null>(hostedRoomCode);
+  const roomRoleRef = useRef<'none' | 'host' | 'guest'>(roomRole);
   const playerNameRef = useRef<string>(playerName);
   const langRef = useRef(lang);
-  // Anti-hijack room lock, anti-spoofing tracker, and matchmaking/message rate limiters
-  const roomLockedRef = useRef<boolean>(false);
-  const examAntiCheatRef = useRef<ExamBattleAntiCheatTracker>(createExamBattleTracker());
   const inboundLimiterRef = useRef<SlidingWindowRateLimiter>(
-    new SlidingWindowRateLimiter(18, 3000)
+    new SlidingWindowRateLimiter(30, 3000)
   );
   const roomActionLimiterRef = useRef<SlidingWindowRateLimiter>(
     new SlidingWindowRateLimiter(6, 30_000, 1200)
   );
-  const rematchStatusRef = useRef(rematchStatus);
 
   const examLevelInfo = useMemo(() => computeExamLevelInfo(examStats), [examStats]);
   const examLevelRef = useRef<number>(examLevelInfo.level);
@@ -241,20 +315,75 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
   useEffect(() => {
     selectedExamRef.current = selectedExam;
     selectedSubjectRef.current = selectedSubject;
+    groupRoomFormatRef.current = groupRoomFormat;
+    negativeMarkingRef.current = negativeMarking;
+    hostedRoomCodeRef.current = hostedRoomCode;
+    roomRoleRef.current = roomRole;
     playerNameRef.current = playerName;
     langRef.current = lang;
     examLevelRef.current = examLevelInfo.level;
-    rematchStatusRef.current = rematchStatus;
-  }, [examLevelInfo.level, lang, playerName, rematchStatus, selectedExam, selectedSubject]);
+  }, [
+    examLevelInfo.level,
+    groupRoomFormat,
+    hostedRoomCode,
+    lang,
+    negativeMarking,
+    playerName,
+    roomRole,
+    selectedExam,
+    selectedSubject,
+  ]);
 
   useEffect(() => {
     onStageChange?.(stage);
   }, [stage, onStageChange]);
 
+  // Offline-first hybrid sync: when online & Current Affairs (2026) is open, silently refresh cache
+  useEffect(() => {
+    if (selectedSubject !== 'gk' || selectedGkTopic !== 'current-affairs-2026') return;
+    let active = true;
+    setSyncingLiveCa(true);
+    void fetchAndCacheLiveCurrentAffairs(false)
+      .then((res) => {
+        if (!active) return;
+        setLiveCaCache(res.cache);
+        if (res.updated) {
+          setCoverageTick((t) => t + 1);
+        }
+      })
+      .finally(() => {
+        if (active) setSyncingLiveCa(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedSubject, selectedGkTopic]);
+
+  const handleRefreshLiveCurrentAffairs = useCallback(() => {
+    if (syncingLiveCa) return;
+    soundEngine.playTap();
+    setSyncingLiveCa(true);
+    void fetchAndCacheLiveCurrentAffairs(true)
+      .then((res) => {
+        setLiveCaCache(res.cache);
+        if (res.updated) {
+          setCoverageTick((t) => t + 1);
+        }
+      })
+      .finally(() => {
+        setSyncingLiveCa(false);
+      });
+  }, [syncingLiveCa]);
+
   const categoryCoverage = useMemo(
-    () => getCategoryCoverageStats(selectedExam, selectedSubject),
+    () =>
+      getCategoryCoverageStats(
+        selectedExam,
+        selectedSubject,
+        selectedSubject === 'gk' ? selectedGkTopic : 'all'
+      ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [selectedExam, selectedSubject, coverageTick]
+    [selectedExam, selectedSubject, selectedGkTopic, coverageTick]
   );
 
   const clearJoinTimeout = useCallback(() => {
@@ -266,14 +395,24 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
 
   const destroyPeer = useCallback(() => {
     clearJoinTimeout();
-    if (connRef.current) {
+    if (guestConnRef.current) {
       try {
-        connRef.current.close();
+        guestConnRef.current.close();
       } catch {
         // Ignore close errors
       }
-      connRef.current = null;
+      guestConnRef.current = null;
     }
+    hostConnsRef.current.forEach((conn) => {
+      try {
+        conn.close();
+      } catch {
+        // Ignore close errors
+      }
+    });
+    hostConnsRef.current.clear();
+    hostPeerLimitersRef.current.clear();
+    groupParticipantsRef.current.clear();
     if (peerRef.current) {
       try {
         peerRef.current.destroy();
@@ -282,10 +421,14 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
       }
       peerRef.current = null;
     }
-    roomLockedRef.current = false;
-    examAntiCheatRef.current = createExamBattleTracker();
+    roomStartedRef.current = false;
+    groupSharedSeedRef.current = '';
     inboundLimiterRef.current.reset();
     setP2pConnected(false);
+    setRoomRole('none');
+    setHostedRoomCode(null);
+    setJoinedRoomCode(null);
+    setGroupParticipants([]);
   }, [clearJoinTimeout]);
 
   useEffect(() => {
@@ -294,21 +437,82 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
     };
   }, [destroyPeer]);
 
-  const sendPeerMessage = useCallback((msg: ExamBattlePeerMessage) => {
-    const conn = connRef.current;
+  const broadcastFromHost = useCallback((msg: GroupExamPeerMessage) => {
+    hostConnsRef.current.forEach((conn) => {
+      if (conn.open) {
+        try {
+          conn.send(msg);
+        } catch {
+          // Ignore transient send error
+        }
+      }
+    });
+  }, []);
+
+  const sendToHost = useCallback((msg: GroupExamPeerMessage) => {
+    const conn = guestConnRef.current;
     if (!conn || !conn.open) return;
     try {
       conn.send(msg);
     } catch {
-      // Ignore transient WebRTC send errors
+      // Ignore transient send error
     }
   }, []);
 
-  const isBattleRun = activeRunKind !== 'solo';
+  const syncHostRosterState = useCallback(
+    (broadcastType: 'GROUP_ROSTER' | 'GROUP_LEADERBOARD') => {
+      const sorted = sortGroupLeaderboard(Array.from(groupParticipantsRef.current.values()));
+      setGroupParticipants(sorted);
+      if (broadcastType === 'GROUP_LEADERBOARD') {
+        broadcastFromHost({
+          type: 'GROUP_LEADERBOARD',
+          participants: sorted,
+        });
+      } else {
+        broadcastFromHost({
+          type: 'GROUP_ROSTER',
+          roomCode: hostedRoomCodeRef.current ?? '',
+          examId: selectedExamRef.current,
+          subjectId: selectedSubjectRef.current,
+          roomFormat: groupRoomFormatRef.current,
+          examLevel: examLevelRef.current,
+          negativeMarking: negativeMarkingRef.current,
+          started: roomStartedRef.current,
+          participants: sorted,
+        });
+      }
+    },
+    [broadcastFromHost]
+  );
+
+  // Active exam scoring configuration
+  const officialPattern = useMemo(() => getOfficialExamPattern(selectedExam), [selectedExam]);
+  const isGroupRun = activeRunKind === 'group-p2p';
+  const isSeededBattleRun = activeRunKind === 'battle-seed';
+  const isOfficialRun =
+    (activeRunKind === 'solo' && selectedMode === 'official') ||
+    (activeRunKind === 'group-p2p' && activeGroupFormat === 'official');
+  const isRapidSpeedScoring =
+    activeRunKind === 'battle-seed' ||
+    (activeRunKind === 'group-p2p' && activeGroupFormat === 'rapid');
+
   const modeCfg = EXAM_MODE_CONFIG[selectedMode];
-  const maxPossibleMarks = isBattleRun
+  const activeMarksPerCorrect = isOfficialRun
+    ? officialPattern.marksPerCorrect
+    : modeCfg.marksPerCorrect;
+  const activeNegativePenalty = isOfficialRun
+    ? officialPattern.negativePenalty
+    : modeCfg.negativePenalty;
+  const activeDurationSeconds = isOfficialRun
+    ? officialPattern.durationSeconds
+    : isRapidSpeedScoring
+      ? EXAM_BATTLE_DURATION_SECONDS
+      : modeCfg.durationSeconds;
+  const maxPossibleMarks = isRapidSpeedScoring
     ? EXAM_BATTLE_QUESTION_COUNT * 150
-    : modeCfg.questionCount * modeCfg.marksPerCorrect;
+    : isOfficialRun
+      ? officialPattern.totalMarks
+      : modeCfg.questionCount * modeCfg.marksPerCorrect;
 
   const overallCareerAccuracy = useMemo(() => {
     if (examStats.totalQuestionsAnswered <= 0) return 0;
@@ -316,7 +520,12 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
   }, [examStats.totalCorrect, examStats.totalQuestionsAnswered]);
 
   const computeSoloMetrics = useCallback(
-    (records: AnswerRecord[], totalQs: number) => {
+    (
+      records: AnswerRecord[],
+      totalQs: number,
+      marksPerQ = activeMarksPerCorrect,
+      negPen = activeNegativePenalty
+    ) => {
       let correctCount = 0;
       let wrongCount = 0;
       let skippedCount = 0;
@@ -334,15 +543,14 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
 
       const answeredCount = correctCount + wrongCount;
       const rawScore =
-        correctCount * modeCfg.marksPerCorrect -
-        (negativeMarking ? wrongCount * modeCfg.negativePenalty : 0);
+        correctCount * marksPerQ - (negativeMarking ? wrongCount * negPen : 0);
       const score = Math.max(0, Math.round(rawScore * 100) / 100);
       const accuracy =
         answeredCount > 0 ? Math.round((correctCount / answeredCount) * 100) : 0;
 
       return { correctCount, wrongCount, skippedCount, answeredCount, score, accuracy };
     },
-    [modeCfg.marksPerCorrect, modeCfg.negativePenalty, negativeMarking]
+    [activeMarksPerCorrect, activeNegativePenalty, negativeMarking]
   );
 
   const computeBattleMetrics = useCallback((records: AnswerRecord[], totalQs: number) => {
@@ -380,9 +588,123 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
     };
   }, []);
 
+  const buildRecordsFromCbtSelections = useCallback(
+    (selMap: ReadonlyMap<number, number>, qs: ExamQuestion[]): AnswerRecord[] => {
+      return qs.map((q, idx) => {
+        const chosen = selMap.get(idx);
+        if (chosen === undefined) {
+          return { questionIndex: idx, selectedIndex: null, isCorrect: false };
+        }
+        return {
+          questionIndex: idx,
+          selectedIndex: chosen,
+          isCorrect: chosen === q.correctIndex,
+        };
+      });
+    },
+    []
+  );
+
+  const publishGroupProgress = useCallback(
+    (payload: {
+      score: number;
+      maxMarks: number;
+      correctCount: number;
+      wrongCount: number;
+      answeredCount: number;
+      totalQuestions: number;
+      accuracy: number;
+      speedBonus: number;
+      timeTakenSec: number;
+      finished: boolean;
+      subjectScores: GroupSubjectScore[];
+    }) => {
+      const myId = localParticipantIdRef.current;
+      if (roomRoleRef.current === 'host') {
+        const existing = groupParticipantsRef.current.get(myId);
+        const updated: GroupParticipantSnapshot = {
+          id: myId,
+          name: existing?.name ?? (playerNameRef.current || 'Host'),
+          isHost: true,
+          ...payload,
+        };
+        groupParticipantsRef.current.set(myId, updated);
+        syncHostRosterState('GROUP_LEADERBOARD');
+      } else if (roomRoleRef.current === 'guest') {
+        sendToHost({
+          type: 'GROUP_PROGRESS',
+          participantId: myId,
+          ...payload,
+        });
+      }
+    },
+    [sendToHost, syncHostRosterState]
+  );
+
+  const launchGroupExamPaper = useCallback(
+    (params: {
+      seed: string;
+      examId: ExamTargetId;
+      subjectId: ExamSubjectId;
+      roomFormat: GroupRoomFormat;
+      level: number;
+      useNegativeMarking: boolean;
+      initialParticipants: GroupParticipantSnapshot[];
+    }) => {
+      const pattern = getOfficialExamPattern(params.examId);
+      const paper =
+        params.roomFormat === 'official'
+          ? generateOfficialExamPaper({
+              examId: params.examId,
+              seed: params.seed,
+              examLevel: params.level,
+              avoidSeen: false, // 100% identical deterministic paper for all 2-30 candidates!
+            })
+          : generateExamPaper({
+              examId: params.examId,
+              subjectId: params.subjectId,
+              mode: 'sprint',
+              seed: params.seed,
+              examLevel: params.level,
+              questionCountOverride: EXAM_BATTLE_QUESTION_COUNT,
+              avoidSeen: false,
+            });
+
+      completedRef.current = false;
+      questionStartMsRef.current = Date.now();
+      setActiveRunKind('group-p2p');
+      setActiveGroupFormat(params.roomFormat);
+      setSelectedExam(params.examId);
+      setSelectedSubject(params.subjectId);
+      setNegativeMarking(params.useNegativeMarking);
+      setActiveRunLevel(params.level);
+      setActiveSeed(params.seed);
+      setQuestions(paper);
+      setCurrentIndex(0);
+      setAnswers([]);
+      setCbtSelections(new Map());
+      setMarkedForReview(new Set());
+      setPaletteOpen(false);
+      setSubmitConfirmOpen(false);
+      setLiveLeaderboardOpen(false);
+      setCurrentSelection(null);
+      setRevealed(false);
+      setLastBattleGain(null);
+      setStreak(0);
+      setSecondsLeft(
+        params.roomFormat === 'official' ? pattern.durationSeconds : EXAM_BATTLE_DURATION_SECONDS
+      );
+      setElapsedSeconds(0);
+      setGroupParticipants(sortGroupLeaderboard(params.initialParticipants));
+      setRoomStatus('connected');
+      setStage('playing');
+    },
+    []
+  );
+
   const launchBattleQuiz = useCallback(
     (params: {
-      runKind: 'battle-p2p' | 'battle-seed';
+      runKind: 'battle-seed';
       seed: string;
       examId: ExamTargetId;
       subjectId: ExamSubjectId;
@@ -396,7 +718,7 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
         seed: params.seed,
         examLevel: params.level,
         questionCountOverride: EXAM_BATTLE_QUESTION_COUNT,
-        avoidSeen: false, // Exact deterministic 10 questions for both players!
+        avoidSeen: false,
       });
 
       completedRef.current = false;
@@ -409,6 +731,10 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
       setQuestions(paper);
       setCurrentIndex(0);
       setAnswers([]);
+      setCbtSelections(new Map());
+      setMarkedForReview(new Set());
+      setPaletteOpen(false);
+      setSubmitConfirmOpen(false);
       setCurrentSelection(null);
       setRevealed(false);
       setLastBattleGain(null);
@@ -416,148 +742,202 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
       setSecondsLeft(EXAM_BATTLE_DURATION_SECONDS);
       setElapsedSeconds(0);
       setOpponentBattle(params.opponentSnapshot);
-      setRematchStatus('idle');
       setStage('playing');
     },
     []
   );
 
-  const wireBattleConnection = useCallback(
-    (conn: DataConnection, role: 'host' | 'guest') => {
-      connRef.current = conn;
-      roomLockedRef.current = true;
-      examAntiCheatRef.current = createExamBattleTracker();
-      inboundLimiterRef.current.reset();
+  // Wire a guest connection on the HOST side (supports 2 to 30 concurrent guests!)
+  const wireHostGuestConnection = useCallback(
+    (conn: DataConnection) => {
+      const connKey = conn.peer || `guest-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const limiter = new SlidingWindowRateLimiter(30, 3000);
+      hostPeerLimitersRef.current.set(connKey, limiter);
+      hostConnsRef.current.set(connKey, conn);
 
-      conn.on('open', () => {
-        if (connRef.current !== conn) return;
-        clearJoinTimeout();
-        setP2pConnected(true);
-        setRoomError(null);
+      let boundParticipantId: string | null = null;
 
-        if (role === 'guest') {
-          sendPeerMessage({
-            type: 'EXAM_HELLO',
-            name: playerNameRef.current || 'Challenger',
+      conn.on('data', (raw) => {
+        if (!limiter.tryConsume().allowed) return;
+        const msg = validateGroupExamPeerMessage(raw, 'host');
+        if (!msg) return;
+
+        if (msg.type === 'GROUP_HELLO') {
+          if (
+            !groupParticipantsRef.current.has(msg.participantId) &&
+            groupParticipantsRef.current.size >= MAX_GROUP_ROOM_PARTICIPANTS
+          ) {
+            try {
+              conn.send({ type: 'GROUP_ROOM_FULL' } satisfies GroupExamPeerMessage);
+              conn.close();
+            } catch {
+              // Ignore
+            }
+            return;
+          }
+
+          boundParticipantId = msg.participantId;
+          const pattern = getOfficialExamPattern(selectedExamRef.current);
+          const totalQs =
+            groupRoomFormatRef.current === 'official'
+              ? pattern.totalQuestions
+              : EXAM_BATTLE_QUESTION_COUNT;
+          const maxM =
+            groupRoomFormatRef.current === 'official'
+              ? pattern.totalMarks
+              : EXAM_BATTLE_QUESTION_COUNT * 150;
+
+          // Idempotent add/update so reconnects never duplicate a participant
+          if (!groupParticipantsRef.current.has(msg.participantId)) {
+            groupParticipantsRef.current.set(
+              msg.participantId,
+              createInitialParticipant(msg.participantId, msg.name, false, totalQs, maxM)
+            );
+            soundEngine.playTick(false);
+          }
+
+          setP2pConnected(true);
+          syncHostRosterState('GROUP_ROSTER');
+
+          // Late-joiner support: if Host already started the exam, send GROUP_START with exact same seed!
+          if (roomStartedRef.current && groupSharedSeedRef.current) {
+            const sorted = sortGroupLeaderboard(Array.from(groupParticipantsRef.current.values()));
+            try {
+              conn.send({
+                type: 'GROUP_START',
+                seed: groupSharedSeedRef.current,
+                examId: selectedExamRef.current,
+                subjectId: selectedSubjectRef.current,
+                roomFormat: groupRoomFormatRef.current,
+                examLevel: examLevelRef.current,
+                negativeMarking: negativeMarkingRef.current,
+                participants: sorted,
+              } satisfies GroupExamPeerMessage);
+            } catch {
+              // Ignore send error
+            }
+          }
+          return;
+        }
+
+        if (msg.type === 'GROUP_PROGRESS') {
+          const targetId = boundParticipantId ?? msg.participantId;
+          const existing = groupParticipantsRef.current.get(targetId);
+          if (!existing) return;
+
+          groupParticipantsRef.current.set(targetId, {
+            ...existing,
+            score: msg.score,
+            maxMarks: msg.maxMarks,
+            correctCount: msg.correctCount,
+            wrongCount: msg.wrongCount,
+            answeredCount: msg.answeredCount,
+            totalQuestions: msg.totalQuestions,
+            accuracy: msg.accuracy,
+            speedBonus: msg.speedBonus,
+            timeTakenSec: msg.timeTakenSec,
+            finished: msg.finished,
+            subjectScores: msg.subjectScores,
           });
+          syncHostRosterState('GROUP_LEADERBOARD');
         }
       });
 
-      conn.on('data', (raw) => {
-        if (connRef.current !== conn) return;
-        if (!inboundLimiterRef.current.tryConsume().allowed) return;
+      const cleanupConn = () => {
+        hostConnsRef.current.delete(connKey);
+        hostPeerLimitersRef.current.delete(connKey);
+        // Only remove from waiting lobby if exam hasn't started yet; keep scores on leaderboard once started
+        if (boundParticipantId && !roomStartedRef.current) {
+          groupParticipantsRef.current.delete(boundParticipantId);
+          syncHostRosterState('GROUP_ROSTER');
+        }
+      };
 
-        const msg = validateExamBattlePeerMessage(raw, role, examAntiCheatRef.current);
+      conn.on('close', cleanupConn);
+      conn.on('error', cleanupConn);
+    },
+    [syncHostRosterState]
+  );
+
+  // Wire connection on GUEST side
+  const wireGuestConnection = useCallback(
+    (conn: DataConnection, roomCode: string) => {
+      guestConnRef.current = conn;
+      inboundLimiterRef.current.reset();
+
+      conn.on('open', () => {
+        if (guestConnRef.current !== conn) return;
+        clearJoinTimeout();
+        setP2pConnected(true);
+        setJoinedRoomCode(roomCode);
+        setRoomStatus('waiting-guest');
+        setRoomError(null);
+
+        sendToHost({
+          type: 'GROUP_HELLO',
+          participantId: localParticipantIdRef.current,
+          name: playerNameRef.current || 'Candidate',
+        });
+      });
+
+      conn.on('data', (raw) => {
+        if (guestConnRef.current !== conn) return;
+        if (!inboundLimiterRef.current.tryConsume().allowed) return;
+        const msg = validateGroupExamPeerMessage(raw, 'guest');
         if (!msg) return;
 
-        switch (msg.type) {
-          case 'EXAM_HELLO': {
-            const sharedSeed = generateSeedCode();
-            const examId = selectedExamRef.current;
-            const subjectId = selectedSubjectRef.current;
-            const level = examLevelRef.current;
+        if (msg.type === 'GROUP_ROOM_FULL') {
+          destroyPeer();
+          setRoomStatus('error');
+          setRoomError(
+            langRef.current === 'bn'
+              ? 'এই রুমটি পূর্ণ হয়ে গেছে (সর্বোচ্চ ৩০ জন)।'
+              : 'This Group Exam Room is full (max 30 candidates).'
+          );
+          return;
+        }
 
-            sendPeerMessage({
-              type: 'EXAM_START',
-              seed: sharedSeed,
-              examId,
-              subjectId,
-              examLevel: level,
-              hostName: playerNameRef.current || 'Host',
-            });
+        if (msg.type === 'GROUP_ROSTER') {
+          setSelectedExam(msg.examId);
+          setSelectedSubject(msg.subjectId);
+          setGroupRoomFormat(msg.roomFormat);
+          setNegativeMarking(msg.negativeMarking);
+          setGroupParticipants(sortGroupLeaderboard(msg.participants));
+          return;
+        }
 
-            soundEngine.playLevelUp();
-            setRoomStatus('connected');
-            setHostedRoomCode(null);
-            launchBattleQuiz({
-              runKind: 'battle-p2p',
-              seed: sharedSeed,
-              examId,
-              subjectId,
-              level,
-              opponentSnapshot: createEmptyBattleSnapshot(msg.name),
-            });
-            break;
-          }
+        if (msg.type === 'GROUP_START') {
+          clearJoinTimeout();
+          soundEngine.playLevelUp();
+          launchGroupExamPaper({
+            seed: msg.seed,
+            examId: msg.examId,
+            subjectId: msg.subjectId,
+            roomFormat: msg.roomFormat,
+            level: msg.examLevel,
+            useNegativeMarking: msg.negativeMarking,
+            initialParticipants: msg.participants,
+          });
+          return;
+        }
 
-          case 'EXAM_START': {
-            clearJoinTimeout();
-            soundEngine.playLevelUp();
-            setRoomStatus('connected');
-            setHostedRoomCode(null);
-            launchBattleQuiz({
-              runKind: 'battle-p2p',
-              seed: msg.seed,
-              examId: msg.examId,
-              subjectId: msg.subjectId,
-              level: msg.examLevel,
-              opponentSnapshot: createEmptyBattleSnapshot(msg.hostName),
-            });
-            break;
-          }
-
-          case 'EXAM_SCORE_UPDATE': {
-            setOpponentBattle((prev) => ({
-              ...prev,
-              score: msg.score,
-              correctCount: msg.correctCount,
-              wrongCount: msg.wrongCount,
-              answeredCount: msg.answeredCount,
-              accuracy: msg.accuracy,
-              speedBonus: msg.speedBonus,
-            }));
-            break;
-          }
-
-          case 'EXAM_FINISH': {
-            setOpponentBattle((prev) => ({
-              ...prev,
-              score: msg.score,
-              correctCount: msg.correctCount,
-              wrongCount: msg.wrongCount,
-              answeredCount: msg.answeredCount,
-              accuracy: msg.accuracy,
-              speedBonus: msg.speedBonus,
-              timeTakenSec: msg.timeTakenSec,
-              finished: true,
-            }));
-            break;
-          }
-
-          case 'EXAM_REMATCH_REQUEST': {
-            setRematchStatus('incoming');
-            soundEngine.playTick(false);
-            break;
-          }
-
-          case 'EXAM_REMATCH_ACCEPT': {
-            if (rematchStatusRef.current !== 'waiting') return;
-            soundEngine.playLevelUp();
-            setOpponentBattle((prev) => {
-              const resetOpp = createEmptyBattleSnapshot(prev.name);
-              launchBattleQuiz({
-                runKind: 'battle-p2p',
-                seed: msg.seed,
-                examId: selectedExamRef.current,
-                subjectId: selectedSubjectRef.current,
-                level: examLevelRef.current,
-                opponentSnapshot: resetOpp,
-              });
-              return resetOpp;
-            });
-            break;
-          }
+        if (msg.type === 'GROUP_LEADERBOARD') {
+          setGroupParticipants(sortGroupLeaderboard(msg.participants));
         }
       });
 
       conn.on('close', () => {
-        if (connRef.current === conn) setP2pConnected(false);
+        if (guestConnRef.current === conn) {
+          setP2pConnected(false);
+        }
       });
       conn.on('error', () => {
-        if (connRef.current === conn) setP2pConnected(false);
+        if (guestConnRef.current === conn) {
+          setP2pConnected(false);
+        }
       });
     },
-    [clearJoinTimeout, launchBattleQuiz, sendPeerMessage]
+    [clearJoinTimeout, destroyPeer, launchGroupExamPaper, sendToHost]
   );
 
   const handleCreateExamRoom = useCallback(() => {
@@ -580,16 +960,37 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
     }
     soundEngine.playTap();
     destroyPeer();
-    roomLockedRef.current = false;
     setRoomError(null);
+    setRoomRole('host');
+    roomRoleRef.current = 'host';
     setRoomStatus('hosting');
     setCopiedRoomCode(false);
+
+    const pattern = getOfficialExamPattern(selectedExamRef.current);
+    const totalQs =
+      groupRoomFormatRef.current === 'official'
+        ? pattern.totalQuestions
+        : EXAM_BATTLE_QUESTION_COUNT;
+    const maxM =
+      groupRoomFormatRef.current === 'official'
+        ? pattern.totalMarks
+        : EXAM_BATTLE_QUESTION_COUNT * 150;
+    const hostSelf = createInitialParticipant(
+      localParticipantIdRef.current,
+      playerNameRef.current || 'Host',
+      true,
+      totalQs,
+      maxM
+    );
+    groupParticipantsRef.current.set(hostSelf.id, hostSelf);
+    setGroupParticipants([hostSelf]);
 
     let attempts = 0;
     const tryHost = () => {
       attempts += 1;
       const code = generateRoomCode();
       setHostedRoomCode(code);
+      hostedRoomCodeRef.current = code;
 
       try {
         const peer = new Peer(`${PEER_EXAM_ROOM_PREFIX}${code}`);
@@ -598,38 +999,33 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
         peer.on('open', () => {
           setRoomStatus('hosting');
           setHostedRoomCode(code);
+          hostedRoomCodeRef.current = code;
         });
 
         peer.on('connection', (conn) => {
-          // Lock room after first guest connects to prevent room hijacking
-          if (roomLockedRef.current) {
-            try {
-              conn.close();
-            } catch {
-              // Ignore close error
-            }
-            return;
-          }
-          wireBattleConnection(conn, 'host');
+          wireHostGuestConnection(conn);
         });
 
         peer.on('error', (err) => {
           if (err.type === 'unavailable-id' && attempts < 3) {
-            destroyPeer();
+            try {
+              peer.destroy();
+            } catch {
+              // ignore
+            }
             tryHost();
             return;
           }
           destroyPeer();
-          setHostedRoomCode(null);
           setRoomStatus('error');
           setRoomError(
             langRef.current === 'bn'
-              ? 'লাইভ রুম তৈরি করা যায়নি। ইন্টারনেট যাচাই করে আবার চেষ্টা করুন।'
-              : 'Could not open live room. Check your connection and retry.'
+              ? 'লাইভ গ্রুপ রুম তৈরি করা যায়নি। ইন্টারনেট যাচাই করে আবার চেষ্টা করুন।'
+              : 'Could not open live Group Exam Room. Check your connection and retry.'
           );
         });
       } catch {
-        setHostedRoomCode(null);
+        destroyPeer();
         setRoomStatus('error');
         setRoomError(
           langRef.current === 'bn'
@@ -640,7 +1036,59 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
     };
 
     tryHost();
-  }, [destroyPeer, wireBattleConnection]);
+  }, [destroyPeer, wireHostGuestConnection]);
+
+  const handleHostStartGroupExam = useCallback(() => {
+    if (roomRoleRef.current !== 'host') return;
+    soundEngine.playLevelUp();
+
+    const sharedSeed = generateSeedCode(8);
+    groupSharedSeedRef.current = sharedSeed;
+    roomStartedRef.current = true;
+
+    const pattern = getOfficialExamPattern(selectedExamRef.current);
+    const totalQs =
+      groupRoomFormatRef.current === 'official'
+        ? pattern.totalQuestions
+        : EXAM_BATTLE_QUESTION_COUNT;
+    const maxM =
+      groupRoomFormatRef.current === 'official'
+        ? pattern.totalMarks
+        : EXAM_BATTLE_QUESTION_COUNT * 150;
+
+    // Reset all participant stats cleanly for the new exam paper
+    groupParticipantsRef.current.forEach((p, id) => {
+      groupParticipantsRef.current.set(
+        id,
+        createInitialParticipant(p.id, p.name, p.isHost, totalQs, maxM)
+      );
+    });
+
+    const sorted = sortGroupLeaderboard(Array.from(groupParticipantsRef.current.values()));
+    const useNeg =
+      groupRoomFormatRef.current === 'official' ? true : negativeMarkingRef.current;
+
+    broadcastFromHost({
+      type: 'GROUP_START',
+      seed: sharedSeed,
+      examId: selectedExamRef.current,
+      subjectId: selectedSubjectRef.current,
+      roomFormat: groupRoomFormatRef.current,
+      examLevel: examLevelRef.current,
+      negativeMarking: useNeg,
+      participants: sorted,
+    });
+
+    launchGroupExamPaper({
+      seed: sharedSeed,
+      examId: selectedExamRef.current,
+      subjectId: selectedSubjectRef.current,
+      roomFormat: groupRoomFormatRef.current,
+      level: examLevelRef.current,
+      useNegativeMarking: useNeg,
+      initialParticipants: sorted,
+    });
+  }, [broadcastFromHost, launchGroupExamPaper]);
 
   const handleJoinExamRoom = useCallback(
     (codeOverride?: string) => {
@@ -668,7 +1116,8 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
 
       soundEngine.playTap();
       destroyPeer();
-      roomLockedRef.current = false;
+      setRoomRole('guest');
+      roomRoleRef.current = 'guest';
       setRoomError(null);
       setRoomStatus('joining');
 
@@ -677,7 +1126,7 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
         setRoomStatus('error');
         setRoomError(
           langRef.current === 'bn'
-            ? `রুম #${cleanCode} পাওয়া যায়নি। বন্ধু রুম খোলা রেখেছেন কিনা যাচাই করুন।`
+            ? `রুম #${cleanCode} পাওয়া যায়নি। হোস্ট রুম খোলা রেখেছেন কিনা যাচাই করুন।`
             : `Room #${cleanCode} not found or host is not waiting. Verify the 4-digit code.`
         );
       }, 10000);
@@ -690,7 +1139,7 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
           const conn = guestPeer.connect(`${PEER_EXAM_ROOM_PREFIX}${cleanCode}`, {
             reliable: true,
           });
-          wireBattleConnection(conn, 'guest');
+          wireGuestConnection(conn, cleanCode);
         });
 
         guestPeer.on('error', () => {
@@ -713,13 +1162,27 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
         );
       }
     },
-    [clearJoinTimeout, destroyPeer, joinCodeInput, wireBattleConnection]
+    [clearJoinTimeout, destroyPeer, joinCodeInput, wireGuestConnection]
   );
+
+  // When host changes exam/format in waiting lobby, update connected guests automatically
+  useEffect(() => {
+    if (roomRole === 'host' && roomStatus === 'hosting' && !roomStartedRef.current) {
+      const pattern = getOfficialExamPattern(selectedExam);
+      const totalQs =
+        groupRoomFormat === 'official' ? pattern.totalQuestions : EXAM_BATTLE_QUESTION_COUNT;
+      const maxM =
+        groupRoomFormat === 'official' ? pattern.totalMarks : EXAM_BATTLE_QUESTION_COUNT * 150;
+      groupParticipantsRef.current.forEach((p, id) => {
+        groupParticipantsRef.current.set(id, { ...p, totalQuestions: totalQs, maxMarks: maxM });
+      });
+      syncHostRosterState('GROUP_ROSTER');
+    }
+  }, [groupRoomFormat, roomRole, roomStatus, selectedExam, selectedSubject, syncHostRosterState]);
 
   const handleCancelExamRoom = useCallback(() => {
     soundEngine.playTap();
     destroyPeer();
-    setHostedRoomCode(null);
     setRoomStatus('idle');
     setRoomError(null);
   }, [destroyPeer]);
@@ -730,14 +1193,26 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
       destroyPeer();
       const isSeededChallenge = Boolean(challengeSeed);
       const seedToUse = challengeSeed ?? generateSeedCode(8);
-      const paper = generateExamPaper({
-        examId: selectedExam,
-        subjectId: selectedSubject,
-        mode: selectedMode,
-        seed: seedToUse,
-        examLevel: examLevelInfo.level,
-        avoidSeen: !isSeededChallenge,
-      });
+
+      const isOfficial = selectedMode === 'official';
+      const pattern = getOfficialExamPattern(selectedExam);
+      const paper = isOfficial
+        ? generateOfficialExamPaper({
+            examId: selectedExam,
+            seed: seedToUse,
+            examLevel: examLevelInfo.level,
+            avoidSeen: !isSeededChallenge,
+          })
+        : generateExamPaper({
+            examId: selectedExam,
+            subjectId: selectedSubject,
+            mathChapterId: selectedSubject === 'math' ? selectedMathChapter : 'all',
+            gkTopicId: selectedSubject === 'gk' ? selectedGkTopic : 'all',
+            mode: selectedMode,
+            seed: seedToUse,
+            examLevel: examLevelInfo.level,
+            avoidSeen: !isSeededChallenge,
+          });
 
       completedRef.current = false;
       questionStartMsRef.current = Date.now();
@@ -747,11 +1222,17 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
       setQuestions(paper);
       setCurrentIndex(0);
       setAnswers([]);
+      setCbtSelections(new Map());
+      setMarkedForReview(new Set());
+      setPaletteOpen(false);
+      setSubmitConfirmOpen(false);
       setCurrentSelection(null);
       setRevealed(false);
       setLastBattleGain(null);
       setStreak(0);
-      setSecondsLeft(EXAM_MODE_CONFIG[selectedMode].durationSeconds);
+      setSecondsLeft(
+        isOfficial ? pattern.durationSeconds : EXAM_MODE_CONFIG[selectedMode].durationSeconds
+      );
       setElapsedSeconds(0);
       setStage('playing');
     },
@@ -759,6 +1240,8 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
       destroyPeer,
       examLevelInfo.level,
       selectedExam,
+      selectedGkTopic,
+      selectedMathChapter,
       selectedMode,
       selectedSubject,
     ]
@@ -797,7 +1280,9 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
         examId: selectedExam,
         subjectId: selectedSubject,
         level: examLevelInfo.level,
-        opponentSnapshot: createEmptyBattleSnapshot(isBn ? 'বন্ধুকে আমন্ত্রণ করুন' : 'Waiting for Friend'),
+        opponentSnapshot: createEmptyBattleSnapshot(
+          isBn ? 'বন্ধুকে আমন্ত্রণ করুন' : 'Waiting for Friend'
+        ),
       });
     },
     [
@@ -815,27 +1300,35 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
     (finalAnswers: AnswerRecord[], finalElapsed: number) => {
       if (completedRef.current) return;
       completedRef.current = true;
+      setSubmitConfirmOpen(false);
 
-      // Mark all served/attempted questions (both curated IDs and procedural hashes) as seen
+      // Mark all served/attempted questions as seen in zero-repetition history
       const seenSignatures = finalAnswers
+        .filter((a) => a.selectedIndex !== null)
         .map((a) => questions[a.questionIndex])
         .filter((q): q is ExamQuestion => Boolean(q))
         .map((q) => getQuestionSignature(q));
-      markExamQuestionsSeen(seenSignatures);
-      setCoverageTick((t) => t + 1);
+      if (seenSignatures.length > 0) {
+        markExamQuestionsSeen(seenSignatures);
+        setCoverageTick((t) => t + 1);
+      }
 
-      if (activeRunKind !== 'solo') {
+      // Case A: Rapid Speed Battle (Seeded 1v1 or Group Rapid 10-Q)
+      if (isRapidSpeedScoring) {
         const bSummary = computeBattleMetrics(finalAnswers, questions.length);
-        if (activeRunKind === 'battle-p2p' && p2pConnected) {
-          sendPeerMessage({
-            type: 'EXAM_FINISH',
+        if (activeRunKind === 'group-p2p') {
+          publishGroupProgress({
             score: bSummary.score,
+            maxMarks: questions.length * 150,
             correctCount: bSummary.correctCount,
             wrongCount: bSummary.wrongCount,
             answeredCount: bSummary.answeredCount,
+            totalQuestions: questions.length,
             accuracy: bSummary.accuracy,
             speedBonus: bSummary.speedBonus,
             timeTakenSec: finalElapsed,
+            finished: true,
+            subjectScores: [],
           });
         }
 
@@ -848,6 +1341,7 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
         setElapsedSeconds(finalElapsed);
         setLastXpEarned(earnedXp);
         setReviewFilter('all');
+        setReviewSectionFilter('all');
         setCopiedLink(false);
         setStage('result');
 
@@ -869,21 +1363,68 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
         return;
       }
 
-      const summary = computeSoloMetrics(finalAnswers, questions.length);
-      const baseXp = selectedMode === 'mock' ? 70 : 40;
-      const earnedXp = Math.max(
-        35,
-        Math.round(baseXp + summary.correctCount * 8 + (summary.accuracy >= 80 ? 30 : 0))
+      // Case B: Official Full Exam Mock (Solo or Multi-Player Group Room) or Solo Sprint/20-Q
+      const summary = computeSoloMetrics(
+        finalAnswers,
+        questions.length,
+        activeMarksPerCorrect,
+        activeNegativePenalty
+      );
+
+      if (activeRunKind === 'group-p2p') {
+        const selMap = new Map<number, number>();
+        finalAnswers.forEach((r) => {
+          if (r.selectedIndex !== null) selMap.set(r.questionIndex, r.selectedIndex);
+        });
+        const breakdown = computeSubjectWiseBreakdown({
+          questions,
+          selections: selMap,
+          marksPerCorrect: activeMarksPerCorrect,
+          negativePenalty: activeNegativePenalty,
+          negativeMarking,
+          officialPattern,
+        });
+        const subjectScores: GroupSubjectScore[] = breakdown.map((b) => ({
+          subject: b.subject,
+          marks: b.marks,
+          maxMarks: b.maxMarks,
+          correct: b.correctCount,
+          total: b.totalQuestions,
+        }));
+
+        publishGroupProgress({
+          score: summary.score,
+          maxMarks: maxPossibleMarks,
+          correctCount: summary.correctCount,
+          wrongCount: summary.wrongCount,
+          answeredCount: summary.answeredCount,
+          totalQuestions: questions.length,
+          accuracy: summary.accuracy,
+          speedBonus: 0,
+          timeTakenSec: finalElapsed,
+          finished: true,
+          subjectScores,
+        });
+      }
+
+      const baseXp = isOfficialRun ? 120 : selectedMode === 'mock' ? 70 : 40;
+      const earnedXp = Math.min(
+        450,
+        Math.max(
+          35,
+          Math.round(baseXp + summary.correctCount * (isOfficialRun ? 4 : 8) + (summary.accuracy >= 75 ? 40 : 0))
+        )
       );
 
       setAnswers(finalAnswers);
       setElapsedSeconds(finalElapsed);
       setLastXpEarned(earnedXp);
       setReviewFilter('all');
+      setReviewSectionFilter('all');
       setCopiedLink(false);
       setStage('result');
 
-      if (summary.accuracy >= 70) {
+      if (summary.accuracy >= 65) {
         soundEngine.playVictory();
       } else {
         soundEngine.playRoundComplete();
@@ -896,19 +1437,25 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
         accuracy: summary.accuracy,
         xpEarned: earnedXp,
         examId: selectedExam,
-        isFullMock: selectedMode === 'mock',
+        isFullMock: isOfficialRun || selectedMode === 'mock',
       });
     },
     [
+      activeMarksPerCorrect,
+      activeNegativePenalty,
       activeRunKind,
       computeBattleMetrics,
       computeSoloMetrics,
+      isOfficialRun,
+      isRapidSpeedScoring,
+      maxPossibleMarks,
+      negativeMarking,
+      officialPattern,
       onCompleteExam,
-      p2pConnected,
+      publishGroupProgress,
       questions,
       selectedExam,
       selectedMode,
-      sendPeerMessage,
     ]
   );
 
@@ -943,28 +1490,139 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
   // Auto-submit cleanly when timer hits 0
   useEffect(() => {
     if (stage === 'playing' && secondsLeft === 0 && !completedRef.current) {
-      const totalDur =
-        activeRunKind !== 'solo' ? EXAM_BATTLE_DURATION_SECONDS : modeCfg.durationSeconds;
-      finalizeExam(answers, totalDur);
+      const finalRecs = isOfficialRun
+        ? buildRecordsFromCbtSelections(cbtSelections, questions)
+        : answers;
+      finalizeExam(finalRecs, activeDurationSeconds);
     }
-  }, [activeRunKind, answers, finalizeExam, modeCfg.durationSeconds, secondsLeft, stage]);
+  }, [
+    activeDurationSeconds,
+    answers,
+    buildRecordsFromCbtSelections,
+    cbtSelections,
+    finalizeExam,
+    isOfficialRun,
+    questions,
+    secondsLeft,
+    stage,
+  ]);
 
   const activeQuestion = questions[currentIndex] ?? null;
 
+  // CBT Official Mock: select/change answer without spoiling solution, sync live group progress
+  const handleSelectCbtOption = useCallback(
+    (optionIdx: number) => {
+      if (stage !== 'playing' || !activeQuestion || !isOfficialRun) return;
+      soundEngine.playTap();
+
+      const nextMap = new Map(cbtSelections);
+      nextMap.set(currentIndex, optionIdx);
+      setCbtSelections(nextMap);
+
+      if (activeRunKind === 'group-p2p') {
+        const recs = buildRecordsFromCbtSelections(nextMap, questions);
+        const liveSum = computeSoloMetrics(
+          recs,
+          questions.length,
+          activeMarksPerCorrect,
+          activeNegativePenalty
+        );
+        const breakdown = computeSubjectWiseBreakdown({
+          questions,
+          selections: nextMap,
+          marksPerCorrect: activeMarksPerCorrect,
+          negativePenalty: activeNegativePenalty,
+          negativeMarking,
+          officialPattern,
+        });
+        publishGroupProgress({
+          score: liveSum.score,
+          maxMarks: maxPossibleMarks,
+          correctCount: liveSum.correctCount,
+          wrongCount: liveSum.wrongCount,
+          answeredCount: liveSum.answeredCount,
+          totalQuestions: questions.length,
+          accuracy: liveSum.accuracy,
+          speedBonus: 0,
+          timeTakenSec: elapsedSeconds,
+          finished: false,
+          subjectScores: breakdown.map((b) => ({
+            subject: b.subject,
+            marks: b.marks,
+            maxMarks: b.maxMarks,
+            correct: b.correctCount,
+            total: b.totalQuestions,
+          })),
+        });
+      }
+    },
+    [
+      activeMarksPerCorrect,
+      activeNegativePenalty,
+      activeQuestion,
+      activeRunKind,
+      buildRecordsFromCbtSelections,
+      cbtSelections,
+      computeSoloMetrics,
+      currentIndex,
+      elapsedSeconds,
+      isOfficialRun,
+      maxPossibleMarks,
+      negativeMarking,
+      officialPattern,
+      publishGroupProgress,
+      questions,
+      stage,
+    ]
+  );
+
+  const handleClearCbtResponse = useCallback(() => {
+    if (!isOfficialRun || !cbtSelections.has(currentIndex)) return;
+    soundEngine.playTap();
+    const nextMap = new Map(cbtSelections);
+    nextMap.delete(currentIndex);
+    setCbtSelections(nextMap);
+  }, [cbtSelections, currentIndex, isOfficialRun]);
+
+  const handleToggleMarkForReview = useCallback(() => {
+    if (!isOfficialRun) return;
+    soundEngine.playTap();
+    setMarkedForReview((prev) => {
+      const next = new Set(prev);
+      if (next.has(currentIndex)) {
+        next.delete(currentIndex);
+      } else {
+        next.add(currentIndex);
+      }
+      return next;
+    });
+  }, [currentIndex, isOfficialRun]);
+
+  const handleJumpToQuestion = useCallback((idx: number) => {
+    if (idx < 0 || idx >= questions.length) return;
+    soundEngine.playTap();
+    setCurrentIndex(idx);
+    setPaletteOpen(false);
+  }, [questions.length]);
+
+  // Standard Sprint / 20-Q / Rapid Speed Battle instant-reveal choice handler
   const handleChooseOption = useCallback(
     (optionIdx: number) => {
+      if (isOfficialRun) {
+        handleSelectCbtOption(optionIdx);
+        return;
+      }
       if (stage !== 'playing' || revealed || !activeQuestion) return;
 
       const isCorrect = optionIdx === activeQuestion.correctIndex;
       const responseMs = Math.max(250, Date.now() - questionStartMsRef.current);
-      const battleGain =
-        activeRunKind !== 'solo'
-          ? calculateExamBattleQuestionScore(isCorrect, responseMs)
-          : { points: 0, speedBonus: 0 };
+      const battleGain = isRapidSpeedScoring
+        ? calculateExamBattleQuestionScore(isCorrect, responseMs)
+        : { points: 0, speedBonus: 0 };
 
       setCurrentSelection(optionIdx);
       setRevealed(true);
-      setLastBattleGain(activeRunKind !== 'solo' ? battleGain : null);
+      setLastBattleGain(isRapidSpeedScoring ? battleGain : null);
 
       const nextRecord: AnswerRecord = {
         questionIndex: currentIndex,
@@ -976,20 +1634,23 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
       const updatedAnswers = [...answers, nextRecord];
       setAnswers(updatedAnswers);
 
-      // Immediately save unique question hash/signature to zero-repetition history
       markExamQuestionsSeen([getQuestionSignature(activeQuestion)]);
       setCoverageTick((t) => t + 1);
 
-      if (activeRunKind === 'battle-p2p' && p2pConnected) {
+      if (activeRunKind === 'group-p2p' && isRapidSpeedScoring) {
         const liveB = computeBattleMetrics(updatedAnswers, questions.length);
-        sendPeerMessage({
-          type: 'EXAM_SCORE_UPDATE',
+        publishGroupProgress({
           score: liveB.score,
+          maxMarks: questions.length * 150,
           correctCount: liveB.correctCount,
           wrongCount: liveB.wrongCount,
           answeredCount: liveB.answeredCount,
+          totalQuestions: questions.length,
           accuracy: liveB.accuracy,
           speedBonus: liveB.speedBonus,
+          timeTakenSec: elapsedSeconds,
+          finished: false,
+          subjectScores: [],
         });
       }
 
@@ -1008,10 +1669,13 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
       answers,
       computeBattleMetrics,
       currentIndex,
-      p2pConnected,
+      elapsedSeconds,
+      handleSelectCbtOption,
+      isOfficialRun,
+      isRapidSpeedScoring,
+      publishGroupProgress,
       questions.length,
       revealed,
-      sendPeerMessage,
       stage,
       streak,
     ]
@@ -1022,6 +1686,15 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
     soundEngine.playTap();
 
     const isLast = currentIndex + 1 >= questions.length;
+    if (isOfficialRun) {
+      if (isLast) {
+        setSubmitConfirmOpen(true);
+      } else {
+        setCurrentIndex((prev) => prev + 1);
+      }
+      return;
+    }
+
     if (isLast) {
       finalizeExam(answers, elapsedSeconds);
       return;
@@ -1032,10 +1705,10 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
     setCurrentSelection(null);
     setRevealed(false);
     setLastBattleGain(null);
-  }, [answers, currentIndex, elapsedSeconds, finalizeExam, questions.length, stage]);
+  }, [answers, currentIndex, elapsedSeconds, finalizeExam, isOfficialRun, questions.length, stage]);
 
   const handleSkipQuestion = useCallback(() => {
-    if (stage !== 'playing' || revealed || !activeQuestion) return;
+    if (stage !== 'playing' || revealed || !activeQuestion || isOfficialRun) return;
     soundEngine.playTap();
 
     const skippedRecord: AnswerRecord = {
@@ -1066,6 +1739,7 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
     currentIndex,
     elapsedSeconds,
     finalizeExam,
+    isOfficialRun,
     questions.length,
     revealed,
     stage,
@@ -1073,11 +1747,11 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
 
   // Keyboard shortcuts during quiz (1-4 / A-D to answer, Enter/Space for Next)
   useEffect(() => {
-    if (stage !== 'playing') return;
+    if (stage !== 'playing' || submitConfirmOpen) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
       const key = e.key.toLowerCase();
-      if (!revealed) {
+      if (isOfficialRun || !revealed) {
         if (key === '1' || key === 'a') {
           e.preventDefault();
           handleChooseOption(0);
@@ -1090,6 +1764,12 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
         } else if (key === '4' || key === 'd') {
           e.preventDefault();
           handleChooseOption(3);
+        } else if (isOfficialRun && e.key === 'ArrowRight') {
+          e.preventDefault();
+          handleAdvanceNext();
+        } else if (isOfficialRun && e.key === 'ArrowLeft' && currentIndex > 0) {
+          e.preventDefault();
+          setCurrentIndex((prev) => Math.max(0, prev - 1));
         }
       } else if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
@@ -1099,11 +1779,33 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleAdvanceNext, handleChooseOption, revealed, stage]);
+  }, [currentIndex, handleAdvanceNext, handleChooseOption, isOfficialRun, revealed, stage, submitConfirmOpen]);
+
+  const effectiveRecords = useMemo(() => {
+    if (isOfficialRun && stage === 'playing') {
+      return buildRecordsFromCbtSelections(cbtSelections, questions);
+    }
+    return answers;
+  }, [answers, buildRecordsFromCbtSelections, cbtSelections, isOfficialRun, questions, stage]);
 
   const liveSoloSummary = useMemo(
-    () => computeSoloMetrics(answers, questions.length || modeCfg.questionCount),
-    [answers, computeSoloMetrics, modeCfg.questionCount, questions.length]
+    () =>
+      computeSoloMetrics(
+        effectiveRecords,
+        questions.length || (isOfficialRun ? officialPattern.totalQuestions : modeCfg.questionCount),
+        activeMarksPerCorrect,
+        activeNegativePenalty
+      ),
+    [
+      activeMarksPerCorrect,
+      activeNegativePenalty,
+      computeSoloMetrics,
+      effectiveRecords,
+      isOfficialRun,
+      modeCfg.questionCount,
+      officialPattern.totalQuestions,
+      questions.length,
+    ]
   );
 
   const liveBattleSummary = useMemo(
@@ -1111,39 +1813,40 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
     [answers, computeBattleMetrics, questions.length]
   );
 
-  // Subject breakdown for result screen
-  const subjectBreakdown = useMemo(() => {
-    const map: Record<CoreSubjectId, { total: number; correct: number }> = {
-      gk: { total: 0, correct: 0 },
-      math: { total: 0, correct: 0 },
-      reasoning: { total: 0, correct: 0 },
-      science: { total: 0, correct: 0 },
-    };
-
-    questions.forEach((q, idx) => {
-      map[q.subject].total += 1;
-      const ans = answers.find((a) => a.questionIndex === idx);
-      if (ans?.isCorrect) {
-        map[q.subject].correct += 1;
-      }
+  // Detailed Subject-Wise Scorecard breakdown for Result Screen
+  const detailedSubjectBreakdown = useMemo(() => {
+    const selMap = new Map<number, number>();
+    answers.forEach((a) => {
+      if (a.selectedIndex !== null) selMap.set(a.questionIndex, a.selectedIndex);
     });
+    return computeSubjectWiseBreakdown({
+      questions,
+      selections: selMap,
+      marksPerCorrect: activeMarksPerCorrect,
+      negativePenalty: activeNegativePenalty,
+      negativeMarking,
+      officialPattern: isOfficialRun ? officialPattern : null,
+    });
+  }, [
+    activeMarksPerCorrect,
+    activeNegativePenalty,
+    answers,
+    isOfficialRun,
+    negativeMarking,
+    officialPattern,
+    questions,
+  ]);
 
-    return (['gk', 'math', 'reasoning', 'science'] as CoreSubjectId[])
-      .filter((s) => map[s].total > 0)
-      .map((s) => ({
-        subject: s,
-        def: getExamSubjectDef(s),
-        total: map[s].total,
-        correct: map[s].correct,
-        pct: Math.round((map[s].correct / map[s].total) * 100),
-      }));
-  }, [answers, questions]);
+  const myGroupRank = useMemo(() => {
+    const idx = groupParticipants.findIndex((p) => p.id === localParticipantIdRef.current);
+    return idx >= 0 ? idx + 1 : 1;
+  }, [groupParticipants]);
 
   // Share payloads
   const soloSharePayload: ExamChallengePayload = useMemo(
     () => ({
       examId: selectedExam,
-      subjectId: selectedSubject,
+      subjectId: selectedMode === 'official' ? 'all' : selectedSubject,
       mode: selectedMode,
       negativeMarking,
       seed: activeSeed,
@@ -1191,15 +1894,15 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
   );
 
   const activeWhatsAppShareUrl = useMemo(() => {
-    if (isBattleRun) {
+    if (isSeededBattleRun) {
       return buildExamBattleWhatsAppUrl(battleSeedSharePayload, lang);
     }
     return buildExamWhatsAppShareUrl(soloSharePayload, lang);
-  }, [battleSeedSharePayload, isBattleRun, lang, soloSharePayload]);
+  }, [battleSeedSharePayload, isSeededBattleRun, lang, soloSharePayload]);
 
   const handleCopyChallengeLink = async () => {
     soundEngine.playTap();
-    const url = isBattleRun
+    const url = isSeededBattleRun
       ? buildExamBattleSeedUrl(battleSeedSharePayload)
       : buildExamChallengeUrl(soloSharePayload);
     try {
@@ -1211,43 +1914,14 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
     }
   };
 
-  const handleRequestBattleRematch = () => {
-    soundEngine.playTap();
-    if (activeRunKind === 'battle-p2p' && p2pConnected) {
-      setRematchStatus('waiting');
-      sendPeerMessage({ type: 'EXAM_REMATCH_REQUEST' });
-      return;
-    }
-    setIncomingBattleSeed(null);
-    handleStartSeededBattle(null);
-  };
-
-  const handleAcceptBattleRematch = () => {
-    soundEngine.playLevelUp();
-    const nextSeed = generateSeedCode();
-    examAntiCheatRef.current.score = 0;
-    examAntiCheatRef.current.correctCount = 0;
-    examAntiCheatRef.current.wrongCount = 0;
-    examAntiCheatRef.current.answeredCount = 0;
-    examAntiCheatRef.current.speedBonus = 0;
-    examAntiCheatRef.current.finished = false;
-    sendPeerMessage({ type: 'EXAM_REMATCH_ACCEPT', seed: nextSeed });
-    launchBattleQuiz({
-      runKind: 'battle-p2p',
-      seed: nextSeed,
-      examId: selectedExam,
-      subjectId: selectedSubject,
-      level: examLevelInfo.level,
-      opponentSnapshot: createEmptyBattleSnapshot(opponentBattle.name),
-    });
-  };
-
   const handleExitAll = () => {
     destroyPeer();
     onExitHome();
   };
 
   const selectedExamDef = getExamTargetDef(selectedExam);
+  const selectedMathChapterDef = getMathChapterDef(selectedMathChapter);
+  const selectedGkTopicDef = getGkTopicDef(selectedGkTopic);
   const runLevelTier = useMemo(() => {
     if (activeRunLevel >= 8) {
       return { labelEn: 'Hard', labelBn: 'কঠিন', accent: 'text-rose-300' };
@@ -1379,7 +2053,7 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
             </div>
           </section>
 
-          {/* Solo Practice vs 1v1 Exam Battle Mode Switcher */}
+          {/* Solo Practice vs Multi-Player Group Exam Room Switcher */}
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
             <div className="inline-flex rounded-xl border border-slate-800 bg-[#0E1524] p-1">
               <button
@@ -1395,7 +2069,7 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
                 }`}
               >
                 <BookOpen className="h-4 w-4" />
-                <span>{isBn ? 'সোলো প্র্যাকটিস' : 'Solo Practice'}</span>
+                <span>{isBn ? 'সোলো প্র্যাকটিস ও মক' : 'Solo Practice & Mock'}</span>
               </button>
 
               <button
@@ -1410,19 +2084,27 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
                     : 'text-slate-300 hover:text-white'
                 }`}
               >
-                <Swords className="h-4 w-4" />
-                <span>{isBn ? '১ বনাম ১ পরীক্ষা যুদ্ধ' : '1v1 Exam Battle'}</span>
+                <Users className="h-4 w-4" />
+                <span>{isBn ? 'গ্রুপ পরীক্ষা রুম (২–২০+)' : 'Group Exam Room (2–20+)'}</span>
               </button>
             </div>
 
             <span className="text-xs text-slate-400">
               {lobbyTab === 'battle'
-                ? isBn
-                  ? 'একই ১০টি প্রশ্নে সঠিকতা + গতি বোনাস লড়াই'
-                  : 'Same 10 exam questions · Scored by Accuracy + Speed'
-                : isBn
-                  ? '৯০% সম্পন্ন না হওয়া পর্যন্ত কোনো প্রশ্ন রিপিট হবে না'
-                  : 'Zero-repetition until 90%+ of category is completed'}
+                ? groupRoomFormat === 'official'
+                  ? isBn
+                    ? `একই ${officialPattern.totalQuestions} প্রশ্নের আসল পেপারে একসাথে লাইভ র‍্যাঙ্কিং`
+                    : `Live multi-student rank on the exact same ${officialPattern.totalQuestions}-Q official paper`
+                  : isBn
+                    ? 'একই ১০টি প্রশ্নে সঠিকতা + গতি বোনাস লাইভ লড়াই'
+                    : 'Exact same 10 questions · Live Accuracy + Speed ranking'
+                : selectedMode === 'official'
+                  ? isBn
+                    ? `${officialPattern.totalQuestions} প্রশ্ন · ${officialPattern.totalMarks} নম্বর · CBT প্রশ্ন প্যালেট ও বিভাগীয় স্কোরকার্ড`
+                    : `${officialPattern.totalQuestions} Qs · ${officialPattern.totalMarks} Marks · CBT Palette & Subject Scorecard`
+                  : isBn
+                    ? '৯০% সম্পন্ন না হওয়া পর্যন্ত কোনো প্রশ্ন রিপিট হবে না'
+                    : 'Zero-repetition until 90%+ of category is completed'}
             </span>
           </div>
 
@@ -1492,16 +2174,18 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
             <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {EXAM_TARGETS.map((exam) => {
                 const active = selectedExam === exam.id;
+                const examPat = getOfficialExamPattern(exam.id);
                 return (
                   <button
                     key={exam.id}
                     type="button"
+                    disabled={roomRole === 'guest'}
                     onClick={() => {
                       soundEngine.playTap();
                       setSelectedExam(exam.id);
                       setActiveChallenge(null);
                     }}
-                    className={`flex flex-col items-start rounded-2xl border p-4 text-left transition-all duration-150 ${
+                    className={`flex flex-col items-start rounded-2xl border p-4 text-left transition-all duration-150 disabled:opacity-65 ${
                       active
                         ? 'border-cyan-400/75 bg-cyan-400/10 shadow-[0_0_24px_rgba(6,182,212,0.14)]'
                         : 'border-slate-800/90 bg-[#0E1524] hover:border-slate-700 hover:bg-[#121C30]'
@@ -1520,108 +2204,452 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
                     <p className="mt-1 text-xs leading-relaxed text-slate-400">
                       {isBn ? exam.taglineBn : exam.taglineEn}
                     </p>
+                    <p className="mt-1.5 font-mono-tabular text-[11px] font-semibold text-cyan-300/90">
+                      {isBn
+                        ? `পূর্ণাঙ্গ মক: ${examPat.totalQuestions} প্রশ্ন · ${examPat.totalMarks} নম্বর`
+                        : `Full Mock: ${examPat.totalQuestions} Qs · ${examPat.totalMarks} Marks`}
+                    </p>
                   </button>
                 );
               })}
             </div>
           </section>
 
-          {/* Step 2: Filter Subject */}
-          <section className="mt-6">
-            <h2 className="font-display text-sm font-bold text-slate-200">
-              {isBn ? '২. অনুশীলনের বিষয় বাছাই করুন' : '2. Practice Subject'}
-            </h2>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {EXAM_SUBJECTS.map((sub) => {
-                const active = selectedSubject === sub.id;
-                return (
-                  <button
-                    key={sub.id}
-                    type="button"
-                    onClick={() => {
-                      soundEngine.playTap();
-                      setSelectedSubject(sub.id);
-                      setActiveChallenge(null);
-                    }}
-                    className={`min-h-11 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                      active
-                        ? 'border-emerald-400/70 bg-emerald-400/15 text-emerald-100'
-                        : 'border-slate-800 bg-[#0E1524] text-slate-300 hover:border-slate-700 hover:text-white'
-                    }`}
-                  >
-                    {isBn ? sub.shortBn : sub.shortEn}
-                  </button>
-                );
-              })}
-            </div>
-            <p className="mt-2 text-xs text-slate-400">
-              {isBn
-                ? getExamSubjectDef(selectedSubject).labelBn
-                : getExamSubjectDef(selectedSubject).labelEn}
-            </p>
-          </section>
+          {/* Step 2: Filter Subject (Or Official Unified Pattern Blueprint) */}
+          {(lobbyTab === 'solo' && selectedMode === 'official') ||
+          (lobbyTab === 'battle' && groupRoomFormat === 'official') ? (
+            <section className="mt-6">
+              <div className="rounded-2xl border border-emerald-400/35 bg-[#0D1626] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display text-sm font-bold text-emerald-300">
+                      {isBn
+                        ? `২. আসল পরীক্ষার প্রশ্নপত্র বিন্যাস — ${officialPattern.titleBn}`
+                        : `2. Official Exam Paper Blueprint — ${officialPattern.titleEn}`}
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-300">
+                      {isBn
+                        ? `আসল পরীক্ষার ক্রম অনুযায়ী একীভূত ${officialPattern.totalQuestions} প্রশ্নের (${officialPattern.totalMarks} নম্বর) পূর্ণাঙ্গ পেপার`
+                        : `Unified ${officialPattern.totalQuestions}-question (${officialPattern.totalMarks}-mark) paper in exact official exam section order`}
+                    </p>
+                  </div>
+                  <span className="font-mono-tabular text-xs font-bold text-cyan-300">
+                    {isBn
+                      ? `+${officialPattern.marksPerCorrect} সঠিক · −${officialPattern.negativePenalty} ভুল · ${Math.round(officialPattern.durationSeconds / 60)} মিনিট`
+                      : `+${officialPattern.marksPerCorrect} Correct · −${officialPattern.negativePenalty} Wrong · ${Math.round(officialPattern.durationSeconds / 60)} Mins`}
+                  </span>
+                </div>
 
-          {/* Step 3: SOLO PRACTICE OPTIONS vs 1v1 EXAM BATTLE ROOM PANEL */}
+                <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                  {officialPattern.sections.map((sec) => (
+                    <div
+                      key={sec.code}
+                      className="rounded-xl border border-slate-800 bg-[#090D16] px-3 py-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`text-xs font-bold ${sec.accentClass}`}>
+                          {isBn ? `বিভাগ ${sec.code}` : `Section ${sec.code}`}
+                        </span>
+                        <span className="font-mono-tabular text-[11px] font-bold text-slate-200">
+                          {sec.questionCount} Qs · {sec.questionCount * officialPattern.marksPerCorrect}M
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs font-medium text-slate-300">
+                        {isBn ? sec.labelBn : sec.labelEn}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+
+                {lobbyTab === 'solo' && (
+                  <p className="mt-2.5 text-[11px] text-slate-400">
+                    {isBn
+                      ? 'একটি নির্দিষ্ট বিষয় বা অধ্যায় (যেমন: শুধুমাত্র গণিত অধ্যায় বা GK টপিক) অনুশীলনের জন্য নিচে কুইক ১০-প্রশ্ন বা ২০-প্রশ্নের মোড বাছাই করুন।'
+                      : 'Need single-subject, Math chapter-wise, or GK topic-wise drills? Select Quick 10-Q Sprint or 20-Q Practice below.'}
+                  </p>
+                )}
+              </div>
+            </section>
+          ) : (
+            <section className="mt-6">
+              <h2 className="font-display text-sm font-bold text-slate-200">
+                {isBn ? '২. অনুশীলনের বিষয় বাছাই করুন' : '2. Practice Subject'}
+              </h2>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {EXAM_SUBJECTS.map((sub) => {
+                  const active = selectedSubject === sub.id;
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      disabled={roomRole === 'guest'}
+                      onClick={() => {
+                        soundEngine.playTap();
+                        setSelectedSubject(sub.id as ExamSubjectId);
+                        setActiveChallenge(null);
+                      }}
+                      className={`min-h-11 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-65 ${
+                        active
+                          ? 'border-emerald-400/70 bg-emerald-400/15 text-emerald-100'
+                          : 'border-slate-800 bg-[#0E1524] text-slate-300 hover:border-slate-700 hover:text-white'
+                      }`}
+                    >
+                      {isBn ? sub.shortBn : sub.shortEn}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-2 text-xs text-slate-400">
+                {isBn
+                  ? getExamSubjectDef(selectedSubject).labelBn
+                  : getExamSubjectDef(selectedSubject).labelEn}
+              </p>
+
+              {/* Chapter-Wise Math Practice Selector (shown when Mathematics is active) */}
+              {selectedSubject === 'math' && (
+                <div className="mt-4 rounded-2xl border border-amber-400/30 bg-[#0D1422] p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-display text-xs font-bold uppercase tracking-wide text-amber-300 sm:text-sm">
+                        {isBn
+                          ? 'অধ্যায়-ভিত্তিক গণিত অনুশীলন (Chapter-Wise Math)'
+                          : 'Chapter-Wise Math Practice'}
+                      </h3>
+                      <p className="mt-0.5 text-xs text-slate-400">
+                        {selectedMathChapter === 'all'
+                          ? isBn
+                            ? '১৭টি অধ্যায় থেকেই সমানভাবে প্রশ্ন মিক্স করে দেওয়া হবে।'
+                            : 'Mixes questions evenly across all 17 chapters with step-by-step short tricks.'
+                          : isBn
+                            ? `শুধুমাত্র "${selectedMathChapterDef.labelBn}" অধ্যায় থেকে সব প্রশ্ন তৈরি হবে।`
+                            : `All Sprint / Mock questions will be strictly from "${selectedMathChapterDef.labelEn}".`}
+                      </p>
+                    </div>
+                    {selectedMathChapter !== 'all' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playTap();
+                          setSelectedMathChapter('all');
+                        }}
+                        className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-slate-300 hover:border-amber-400/50 hover:text-amber-200 whitespace-nowrap"
+                      >
+                        {isBn ? 'সব অধ্যায় রিসেট' : 'Reset to All'}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {MATH_CHAPTERS.map((chapter) => {
+                      const isChapterActive = selectedMathChapter === chapter.id;
+                      const isAll = chapter.id === 'all';
+                      return (
+                        <button
+                          key={chapter.id}
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playTap();
+                            setSelectedMathChapter(chapter.id);
+                            setActiveChallenge(null);
+                          }}
+                          className={`flex min-h-11 items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs font-semibold transition-all duration-150 active:scale-[0.99] ${
+                            isChapterActive
+                              ? isAll
+                                ? 'border-emerald-400/80 bg-emerald-400/15 text-emerald-100 shadow-[0_0_16px_rgba(16,185,129,0.16)]'
+                                : 'border-amber-400/80 bg-amber-400/15 text-amber-100 shadow-[0_0_16px_rgba(245,158,11,0.16)]'
+                              : 'border-slate-800/90 bg-[#090F1B] text-slate-300 hover:border-slate-700 hover:bg-[#111A2E] hover:text-white'
+                          }`}
+                        >
+                          <span className="leading-snug">
+                            {isBn ? chapter.labelBn : chapter.labelEn}
+                          </span>
+                          {isChapterActive && (
+                            <CheckCircle2
+                              className={`h-4 w-4 shrink-0 ${
+                                isAll ? 'text-emerald-300' : 'text-amber-300'
+                              }`}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Topic-Wise GK Practice Selector (shown when General Knowledge is active) */}
+              {selectedSubject === 'gk' && (
+                <div className="mt-4 rounded-2xl border border-cyan-400/30 bg-[#0D1422] p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-display text-xs font-bold uppercase tracking-wide text-cyan-300 sm:text-sm">
+                        {isBn
+                          ? 'টপিক-ভিত্তিক সাধারণ জ্ঞান অনুশীলন (Topic-Wise GK)'
+                          : 'Topic-Wise GK Practice'}
+                      </h3>
+                      <p className="mt-0.5 text-xs text-slate-400">
+                        {selectedGkTopic === 'all'
+                          ? isBn
+                            ? '১৬টি GK টপিক (২০২৬ কারেন্ট অ্যাফেয়ার্স সহ) থেকেই সমানভাবে বাছাই করা প্রশ্ন ও বিস্তারিত ব্যাখ্যা দেওয়া হবে।'
+                            : 'Mixes questions evenly across all 16 GK topics (including Current Affairs 2026) with detailed explanations.'
+                          : isBn
+                            ? `শুধুমাত্র "${selectedGkTopicDef.labelBn}" টপিক থেকে সব প্রশ্ন আসবে।`
+                            : `All Sprint / Mock questions will be strictly from "${selectedGkTopicDef.labelEn}".`}
+                      </p>
+                    </div>
+                    {selectedGkTopic !== 'all' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playTap();
+                          setSelectedGkTopic('all');
+                        }}
+                        className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-slate-300 hover:border-cyan-400/50 hover:text-cyan-200 whitespace-nowrap"
+                      >
+                        {isBn ? 'সব টপিক রিসেট' : 'Reset to All'}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {GK_TOPICS.map((topic) => {
+                      const isTopicActive = selectedGkTopic === topic.id;
+                      const isAll = topic.id === 'all';
+                      const isCurrentAffairs = topic.id === 'current-affairs-2026';
+                      return (
+                        <button
+                          key={topic.id}
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playTap();
+                            setSelectedGkTopic(topic.id);
+                            setActiveChallenge(null);
+                          }}
+                          className={`flex min-h-11 items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs font-semibold transition-all duration-150 active:scale-[0.99] ${
+                            isTopicActive
+                              ? isAll
+                                ? 'border-emerald-400/80 bg-emerald-400/15 text-emerald-100 shadow-[0_0_16px_rgba(16,185,129,0.16)]'
+                                : isCurrentAffairs
+                                  ? 'border-amber-400/80 bg-amber-400/15 text-amber-100 shadow-[0_0_16px_rgba(245,158,11,0.16)]'
+                                  : 'border-cyan-400/80 bg-cyan-400/15 text-cyan-100 shadow-[0_0_16px_rgba(6,182,212,0.16)]'
+                              : 'border-slate-800/90 bg-[#090F1B] text-slate-300 hover:border-slate-700 hover:bg-[#111A2E] hover:text-white'
+                          }`}
+                        >
+                          <span className="leading-snug">
+                            {isBn ? topic.labelBn : topic.labelEn}
+                          </span>
+                          {isTopicActive && (
+                            <CheckCircle2
+                              className={`h-4 w-4 shrink-0 ${
+                                isAll
+                                  ? 'text-emerald-300'
+                                  : isCurrentAffairs
+                                    ? 'text-amber-300'
+                                    : 'text-cyan-300'
+                              }`}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Current Affairs (2026) Offline-First Hybrid Panel */}
+                  {selectedGkTopic === 'current-affairs-2026' && (
+                    <div className="mt-3.5 rounded-xl border border-amber-400/30 bg-[#090F1B] p-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Globe className="h-4 w-4 shrink-0 text-amber-300" />
+                          <span className="text-xs font-bold text-amber-200">
+                            {isBn
+                              ? '২০২৬ অফলাইন ব্যাংক (৩৬+ প্রশ্ন) ও দৈনিক আপডেট'
+                              : '2026 Offline Bank (36 Qs) + Daily Live Feed'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={syncingLiveCa}
+                          onClick={handleRefreshLiveCurrentAffairs}
+                          className="flex min-h-8 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-slate-200 transition-colors hover:border-amber-400/60 hover:text-amber-200 disabled:opacity-60 whitespace-nowrap"
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${syncingLiveCa ? 'animate-spin text-amber-300' : ''}`}
+                          />
+                          <span>
+                            {syncingLiveCa
+                              ? isBn
+                                ? 'আপডেট হচ্ছে...'
+                                : 'Syncing...'
+                              : isBn
+                                ? 'লাইভ আপডেট'
+                                : 'Refresh Feed'}
+                          </span>
+                        </button>
+                      </div>
+
+                      <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">
+                        {isBn
+                          ? `নিয়োগ, খেলাধুলা, পুরস্কার, প্রতিরক্ষা মহড়া, ISRO ও ২০২৬–২৭ বাজেট অফলাইনেই প্রস্তুত।${
+                              liveCaCache.questions.length > 0
+                                ? ` +${liveCaCache.questions.length}টি ক্যাশড লাইভ GK প্রশ্ন যুক্ত হয়েছে।`
+                                : ''
+                            }`
+                          : `National appointments, 2026 sports winners, awards, defence exercises, ISRO & Union Budget 2026–27 work 100% offline.${
+                              liveCaCache.questions.length > 0
+                                ? ` +${liveCaCache.questions.length} cached live GK questions blended in.`
+                                : ''
+                            }`}
+                      </p>
+
+                      {liveCaCache.headlines.length > 0 && (
+                        <div className="mt-3 border-t border-slate-800/80 pt-2.5">
+                          <p className="text-[11px] font-semibold text-cyan-300">
+                            {isBn
+                              ? 'সাম্প্রতিক বিশ্ব ও জাতীয় শিরোনাম (ক্যাশড):'
+                              : 'Recent Headlines (Cached for Offline Reading):'}
+                          </p>
+                          <ul className="mt-1.5 space-y-1.5">
+                            {liveCaCache.headlines.slice(0, 4).map((headline) => (
+                              <li
+                                key={headline.id}
+                                className="flex items-start gap-2 text-[11px] leading-snug text-slate-300"
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-amber-300"
+                                />
+                                <span>{headline.text}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Step 3: SOLO PRACTICE MODES vs MULTI-PLAYER GROUP EXAM ROOM PANEL */}
           {lobbyTab === 'solo' ? (
             <>
               <section className="mt-6">
                 <h2 className="font-display text-sm font-bold text-slate-200">
                   {isBn ? '৩. প্র্যাকটিস মোড ও মার্কিং নিয়ম' : '3. Practice Mode & Scoring'}
                 </h2>
-                <div className="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2">
+
+                {/* Top Featured Mode: Full Official Exam Mock Test (Real Pattern) */}
+                <div className="mt-3 space-y-3">
                   <button
                     type="button"
-                    onClick={() => handleSelectMode('sprint')}
-                    className={`flex flex-col items-start rounded-2xl border p-5 text-left transition-all duration-150 ${
-                      selectedMode === 'sprint'
-                        ? 'border-cyan-400/75 bg-cyan-400/10 shadow-[0_0_24px_rgba(6,182,212,0.14)]'
-                        : 'border-slate-800 bg-[#0E1524] hover:border-slate-700'
+                    onClick={() => handleSelectMode('official')}
+                    className={`flex w-full flex-col items-start rounded-2xl border p-5 text-left transition-all duration-150 ${
+                      selectedMode === 'official'
+                        ? 'border-amber-400/80 bg-gradient-to-br from-amber-500/15 via-[#101829] to-emerald-500/10 shadow-[0_0_28px_rgba(245,158,11,0.16)]'
+                        : 'border-slate-800 bg-[#0E1524] hover:border-amber-400/45'
                     }`}
                   >
-                    <div className="flex w-full items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-cyan-300">
-                        <Flame className="h-4 w-4" />
-                        <span className="font-display text-base font-bold text-slate-50">
-                          {isBn ? 'কুইক ১০-প্রশ্নের স্প্রিন্ট' : 'Quick 10-Question Sprint'}
+                    <div className="flex w-full flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-amber-300">
+                        <Award className="h-5 w-5" />
+                        <span className="font-display text-base font-extrabold text-slate-50 sm:text-lg">
+                          {isBn
+                            ? 'পূর্ণাঙ্গ আসল পরীক্ষা মক টেস্ট (১০০ নম্বর)'
+                            : 'Full Exam Mock (Real Pattern)'}
                         </span>
                       </div>
-                      {selectedMode === 'sprint' && (
-                        <CheckCircle2 className="h-4 w-4 text-cyan-300" />
-                      )}
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono-tabular text-xs font-bold text-emerald-300">
+                          {officialPattern.totalQuestions} Qs · {officialPattern.totalMarks}{' '}
+                          {isBn ? 'নম্বর' : 'Marks'} ·{' '}
+                          {Math.round(officialPattern.durationSeconds / 60)}{' '}
+                          {isBn ? 'মিনিট' : 'Mins'}
+                        </span>
+                        {selectedMode === 'official' && (
+                          <CheckCircle2 className="h-5 w-5 text-amber-300" />
+                        )}
+                      </div>
                     </div>
+
                     <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
                       {isBn
-                        ? '৫ মিনিটের দ্রুত র‍্যাপিড টেস্ট · ২০ নম্বর (+২ সঠিক উত্তরে) · তাৎক্ষণিক সমাধান'
-                        : 'Timed 5-minute rapid test · 20 max marks (+2 per correct) · instant solutions'}
+                        ? `${officialPattern.titleBn}: আসল পরীক্ষার বিভাগ অনুযায়ী একীভূত প্রশ্নপত্র, প্রশ্ন প্যালেট (Q1–Q${officialPattern.totalQuestions}), রিভিউ মার্ক ও বিষয়-ভিত্তিক স্কোরকার্ড।`
+                        : `${officialPattern.titleEn}: Unified exam paper in official section order with CBT Question Palette (Q1–Q${officialPattern.totalQuestions}), Mark for Review, and full Subject-Wise Scorecard.`}
                     </p>
+
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {officialPattern.sections.map((sec) => (
+                        <span
+                          key={sec.code}
+                          className="rounded-lg border border-slate-800 bg-[#080C14]/85 px-2.5 py-1 font-mono-tabular text-[11px] font-semibold text-slate-200"
+                        >
+                          <span className={sec.accentClass}>
+                            {isBn ? `বিভাগ ${sec.code}` : `Sec ${sec.code}`}:{' '}
+                            {isBn ? sec.shortBn : sec.shortEn}
+                          </span>{' '}
+                          ({sec.questionCount}Q · {sec.questionCount * officialPattern.marksPerCorrect}M)
+                        </span>
+                      ))}
+                    </div>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => handleSelectMode('mock')}
-                    className={`flex flex-col items-start rounded-2xl border p-5 text-left transition-all duration-150 ${
-                      selectedMode === 'mock'
-                        ? 'border-emerald-400/75 bg-emerald-400/10 shadow-[0_0_24px_rgba(16,185,129,0.14)]'
-                        : 'border-slate-800 bg-[#0E1524] hover:border-slate-700'
-                    }`}
-                  >
-                    <div className="flex w-full items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-emerald-300">
-                        <GraduationCap className="h-4 w-4" />
-                        <span className="font-display text-base font-bold text-slate-50">
-                          {isBn ? 'ফুল ২০-প্রশ্নের মক টেস্ট' : 'Full 20-Question Mock Test'}
-                        </span>
+                  {/* Quick Sprint & 20-Q Practice Mock */}
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => handleSelectMode('sprint')}
+                      className={`flex flex-col items-start rounded-2xl border p-4 text-left transition-all duration-150 ${
+                        selectedMode === 'sprint'
+                          ? 'border-cyan-400/75 bg-cyan-400/10 shadow-[0_0_24px_rgba(6,182,212,0.14)]'
+                          : 'border-slate-800 bg-[#0E1524] hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="flex w-full items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-cyan-300">
+                          <Flame className="h-4 w-4" />
+                          <span className="font-display text-sm font-bold text-slate-50 sm:text-base">
+                            {isBn ? 'কুইক ১০-প্রশ্নের স্প্রিন্ট' : 'Quick 10-Question Sprint'}
+                          </span>
+                        </div>
+                        {selectedMode === 'sprint' && (
+                          <CheckCircle2 className="h-4 w-4 text-cyan-300" />
+                        )}
                       </div>
-                      {selectedMode === 'mock' && (
-                        <CheckCircle2 className="h-4 w-4 text-emerald-300" />
-                      )}
-                    </div>
-                    <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-                      {isBn
-                        ? '১৫ মিনিটের সম্পূর্ণ পরীক্ষা · ৪০ নম্বর (+২ সঠিক, −০.২৫ নেগেটিভ মার্কিং অপশন)'
-                        : '15-minute full exam simulation · 40 max marks (+2 correct, −0.25 negative marking)'}
-                    </p>
-                  </button>
+                      <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
+                        {isBn
+                          ? '৫ মিনিটের দ্রুত র‍্যাপিড টেস্ট · ২০ নম্বর · বিষয় বা অধ্যায়-ভিত্তিক অনুশীলন ও তাৎক্ষণিক সমাধান'
+                          : '5-minute rapid drill · 20 marks · subject/chapter-wise practice with instant solutions'}
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleSelectMode('mock')}
+                      className={`flex flex-col items-start rounded-2xl border p-4 text-left transition-all duration-150 ${
+                        selectedMode === 'mock'
+                          ? 'border-emerald-400/75 bg-emerald-400/10 shadow-[0_0_24px_rgba(16,185,129,0.14)]'
+                          : 'border-slate-800 bg-[#0E1524] hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="flex w-full items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-emerald-300">
+                          <GraduationCap className="h-4 w-4" />
+                          <span className="font-display text-sm font-bold text-slate-50 sm:text-base">
+                            {isBn ? '২০-প্রশ্নের প্র্যাকটিস মক' : '20-Question Practice Mock'}
+                          </span>
+                        </div>
+                        {selectedMode === 'mock' && (
+                          <CheckCircle2 className="h-4 w-4 text-emerald-300" />
+                        )}
+                      </div>
+                      <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
+                        {isBn
+                          ? '১৫ মিনিটের প্র্যাকটিস মক · ৪০ নম্বর · নির্দিষ্ট অধ্যায় বা GK টপিক প্র্যাকটিস'
+                          : '15-minute practice mock · 40 marks · supports single Math chapter or GK topic'}
+                      </p>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Negative Marking Toggle Bar */}
@@ -1629,13 +2657,13 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
                   <div>
                     <p className="text-sm font-semibold text-slate-100">
                       {isBn
-                        ? 'নেগেটিভ মার্কিং (−০.২৫ প্রতিটি ভুলে)'
-                        : 'Exam Negative Marking (−0.25 per wrong answer)'}
+                        ? `নেগেটিভ মার্কিং (−${activeNegativePenalty} প্রতিটি ভুলে)`
+                        : `Exam Negative Marking (−${activeNegativePenalty} per wrong answer)`}
                     </p>
                     <p className="text-xs text-slate-400">
                       {isBn
-                        ? 'আসল SSC GD, KP ও WBP পরীক্ষার মতো স্কোরিং চালু বা বন্ধ করুন।'
-                        : 'Toggle realistic SSC GD, KP & WBP negative deduction on wrong attempts.'}
+                        ? 'আসল অগ্নিবীর GD (−০.৫), SSC GD, KP ও WBP (−০.২৫) পরীক্ষার মতো স্কোরিং চালু বা বন্ধ করুন।'
+                        : 'Toggle authentic Agniveer GD (−0.5), SSC GD, KP & WBP (−0.25) negative marking.'}
                     </p>
                   </div>
                   <button
@@ -1655,8 +2683,8 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
                     <span>
                       {negativeMarking
                         ? isBn
-                          ? 'চালু (−০.২৫)'
-                          : 'ON (−0.25)'
+                          ? `চালু (−${activeNegativePenalty})`
+                          : `ON (−${activeNegativePenalty})`
                         : isBn
                           ? 'বন্ধ (০)'
                           : 'OFF (0)'}
@@ -1665,12 +2693,28 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
                 </div>
               </section>
 
-              {/* Launch Actions: Solo Practice + Quick Switch to 1v1 Exam Battle */}
+              {/* Launch Actions: Solo Practice + Quick Switch to Group Exam Room */}
               <div className="mt-7 flex flex-col items-stretch justify-between gap-3 sm:flex-row sm:items-center">
                 <div className="text-xs text-slate-400">
-                  {isBn
-                    ? `${selectedExamDef.labelBn} · লেভেল ${examLevelInfo.level} (${examLevelInfo.tierLabelBn}) · ${modeCfg.questionCount}টি প্রশ্ন`
-                    : `${selectedExamDef.labelEn} · Level ${examLevelInfo.level} (${examLevelInfo.tierLabelEn}) · ${modeCfg.questionCount} Qs`}
+                  {selectedMode === 'official'
+                    ? isBn
+                      ? `${officialPattern.titleBn} · ${officialPattern.totalQuestions} প্রশ্ন · ${officialPattern.totalMarks} নম্বর · ${Math.round(officialPattern.durationSeconds / 60)} মিনিট`
+                      : `${officialPattern.titleEn} · ${officialPattern.totalQuestions} Qs · ${officialPattern.totalMarks} Marks · ${Math.round(officialPattern.durationSeconds / 60)} Mins`
+                    : isBn
+                      ? `${selectedExamDef.labelBn}${
+                          selectedSubject === 'math'
+                            ? ` · ${selectedMathChapterDef.labelBn}`
+                            : selectedSubject === 'gk'
+                              ? ` · ${selectedGkTopicDef.labelBn}`
+                              : ''
+                        } · লেভেল ${examLevelInfo.level} (${examLevelInfo.tierLabelBn}) · ${modeCfg.questionCount}টি প্রশ্ন`
+                      : `${selectedExamDef.labelEn}${
+                          selectedSubject === 'math'
+                            ? ` · ${selectedMathChapterDef.labelEn}`
+                            : selectedSubject === 'gk'
+                              ? ` · ${selectedGkTopicDef.labelEn}`
+                              : ''
+                        } · Level ${examLevelInfo.level} (${examLevelInfo.tierLabelEn}) · ${modeCfg.questionCount} Qs`}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3">
@@ -1682,8 +2726,8 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
                     }}
                     className="flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl border border-amber-400/60 bg-amber-400/15 px-5 py-3 text-sm font-bold text-amber-200 transition-colors hover:bg-amber-400/25 sm:flex-initial whitespace-nowrap"
                   >
-                    <Swords className="h-4 w-4" />
-                    <span>{isBn ? '১ বনাম ১ পরীক্ষা যুদ্ধ' : '1v1 Exam Battle'}</span>
+                    <Users className="h-4 w-4" />
+                    <span>{isBn ? 'গ্রুপ পরীক্ষা রুম' : 'Group Exam Room'}</span>
                   </button>
 
                   <button
@@ -1692,51 +2736,125 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
                     className="flex min-h-12 flex-1 items-center justify-center gap-2.5 rounded-xl bg-emerald-400 px-7 py-3 text-sm font-bold text-slate-950 shadow-[0_0_24px_rgba(16,185,129,0.3)] transition-transform duration-150 hover:bg-emerald-300 active:scale-[0.98] sm:flex-initial whitespace-nowrap"
                   >
                     <BookOpen className="h-4 w-4" />
-                    <span>{isBn ? 'অনুশীলন শুরু করুন' : 'Start Practice'}</span>
+                    <span>
+                      {selectedMode === 'official'
+                        ? isBn
+                          ? 'পূর্ণাঙ্গ মক শুরু করুন'
+                          : 'Start Official Mock'
+                        : isBn
+                          ? 'অনুশীলন শুরু করুন'
+                          : 'Start Practice'}
+                    </span>
                     <ArrowRight className="h-4 w-4" />
                   </button>
                 </div>
               </div>
             </>
           ) : (
-            /* 1v1 EXAM BATTLE PANEL (4-DIGIT LIVE ROOM CODE + SYNCED SEED DUEL) */
+            /* MULTI-PLAYER GROUP EXAM ROOM PANEL (2–30 CANDIDATES + SYNCED SEED 1v1) */
             <section className="mt-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-display text-sm font-bold text-amber-200">
                   {isBn
-                    ? '৩. ১ বনাম ১ পরীক্ষা যুদ্ধ — একই ১০ প্রশ্নে (সঠিকতা + গতি স্কোর)'
-                    : '3. 1v1 Exam Battle — Exact Same 10 Questions (Accuracy + Speed)'}
+                    ? '৩. মাল্টি-প্লেয়ার গ্রুপ পরীক্ষা রুম (২ থেকে ৩০ জন একসাথে)'
+                    : '3. Multi-Player Group Exam Room (2 to 30 Candidates)'}
                 </h2>
                 <span className="font-mono-tabular text-xs text-slate-400">
-                  {isBn ? 'সঠিক +১০০ · স্পিড বোনাস +৫০ পর্যন্ত' : '+100 Correct · Up to +50 Speed Bonus'}
+                  {isBn ? 'একই প্রশ্নপত্র · লাইভ লিডারবোর্ড' : 'Exact Same Paper · Live Leaderboard'}
                 </span>
               </div>
 
+              {/* Group Paper Format Toggle (Full Official Mock vs Rapid 10-Q) */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <button
+                  type="button"
+                  disabled={roomRole === 'guest'}
+                  onClick={() => {
+                    soundEngine.playTap();
+                    setGroupRoomFormat('official');
+                  }}
+                  className={`flex flex-col items-start rounded-2xl border p-4 text-left transition-all disabled:opacity-65 ${
+                    groupRoomFormat === 'official'
+                      ? 'border-amber-400/75 bg-amber-400/10'
+                      : 'border-slate-800 bg-[#0E1524] hover:border-slate-700'
+                  }`}
+                >
+                  <div className="flex w-full items-center justify-between gap-2">
+                    <span className="font-display text-sm font-bold text-slate-50">
+                      {isBn
+                        ? `পূর্ণাঙ্গ আসল মক (${officialPattern.totalQuestions}Q · ${officialPattern.totalMarks}M)`
+                        : `Full Official Mock (${officialPattern.totalQuestions}Q · ${officialPattern.totalMarks}M)`}
+                    </span>
+                    {groupRoomFormat === 'official' && (
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-amber-300" />
+                    )}
+                  </div>
+                  <p className="mt-1 text-xs text-slate-400">
+                    {isBn
+                      ? 'সব পরীক্ষার্থী একই আসল পেপারে (GK+বিজ্ঞান+গণিত+রিজনিং) পরীক্ষা দেবেন এবং ১০০/১৬০ নম্বরে র‍্যাঙ্ক দেখবেন।'
+                      : 'All candidates take the exact same official section paper with live Rank 1, 2, 3 leaderboard.'}
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={roomRole === 'guest'}
+                  onClick={() => {
+                    soundEngine.playTap();
+                    setGroupRoomFormat('rapid');
+                  }}
+                  className={`flex flex-col items-start rounded-2xl border p-4 text-left transition-all disabled:opacity-65 ${
+                    groupRoomFormat === 'rapid'
+                      ? 'border-cyan-400/75 bg-cyan-400/10'
+                      : 'border-slate-800 bg-[#0E1524] hover:border-slate-700'
+                  }`}
+                >
+                  <div className="flex w-full items-center justify-between gap-2">
+                    <span className="font-display text-sm font-bold text-slate-50">
+                      {isBn ? 'দ্রুত ১০-প্রশ্নের স্পিড যুদ্ধ' : 'Rapid 10-Q Speed Battle'}
+                    </span>
+                    {groupRoomFormat === 'rapid' && (
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-cyan-300" />
+                    )}
+                  </div>
+                  <p className="mt-1 text-xs text-slate-400">
+                    {isBn
+                      ? '৩ মিনিটে ১০টি প্রশ্নে সঠিকতা (+১০০) ও স্পিড বোনাস (+৫০) নিয়ে দ্রুত গ্রুপ লড়াই।'
+                      : 'Fast 3-minute 10-question clash scored by accuracy (+100) + speed bonus (+50).'}
+                  </p>
+                </button>
+              </div>
+
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                {/* Card A: Live 4-Digit Room Code (PeerJS) */}
+                {/* Card A: Multi-Player Live 4-Digit Group Exam Room */}
                 <div className="flex flex-col justify-between rounded-2xl border border-amber-400/35 bg-[#0E1524] p-5">
                   <div>
-                    <div className="flex items-center gap-2 text-amber-300">
-                      <Users className="h-4 w-4" />
-                      <h3 className="font-display text-base font-bold text-slate-50">
-                        {isBn ? 'লাইভ ৪-সংখ্যার রুম কোড (রিয়েল-টাইম)' : 'Live 4-Digit Room Code (Real-Time)'}
-                      </h3>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-amber-300">
+                        <Users className="h-4 w-4" />
+                        <h3 className="font-display text-base font-bold text-slate-50">
+                          {isBn ? 'লাইভ গ্রুপ পরীক্ষা রুম (৪-সংখ্যার কোড)' : 'Live Group Exam Room (4-Digit Code)'}
+                        </h3>
+                      </div>
+                      <span className="font-mono-tabular text-[11px] font-semibold text-cyan-300">
+                        {isBn ? `সর্বোচ্চ ${MAX_GROUP_ROOM_PARTICIPANTS} জন` : `Up to ${MAX_GROUP_ROOM_PARTICIPANTS}`}
+                      </span>
                     </div>
                     <p className="mt-1 text-xs leading-relaxed text-slate-400">
                       {isBn
-                        ? 'দুই বন্ধু আলাদা ফোনে একই সাথে ১০টি পরীক্ষামূলক প্রশ্নে লড়ুন এবং লাইভ স্কোর দেখুন।'
-                        : 'Compete simultaneously on separate devices with live opponent score sync.'}
+                        ? 'একজন হোস্ট রুম কোড বা লিংক শেয়ার করুন, ২–৩০ জন বন্ধু যোগ দিন, তারপর হোস্ট "পরীক্ষা শুরু করুন" চাপলেই সবার ফোনে একই প্রশ্নপত্র চালু হবে।'
+                        : 'Share one 4-digit room code or link with 2–30 classmates. When Host taps Start, everyone receives the exact same question paper with live rank tracking.'}
                     </p>
 
-                    {hostedRoomCode && roomStatus === 'hosting' ? (
+                    {roomRole === 'host' && hostedRoomCode && roomStatus === 'hosting' ? (
                       <div className="mt-4 rounded-xl border border-cyan-400/45 bg-[#090D16] p-4">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-xs text-slate-400">
-                            {isBn ? 'আপনার রুম কোড' : 'Your Room Code'}
+                            {isBn ? 'গ্রুপ রুম কোড (হোস্ট)' : 'Group Room Code (Host)'}
                           </span>
-                          <span className="flex items-center gap-1.5 text-xs font-semibold text-cyan-300">
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            {isBn ? 'বন্ধুর অপেক্ষায়...' : 'Waiting for friend...'}
+                          <span className="font-mono-tabular text-xs font-bold text-emerald-300">
+                            {groupParticipants.length}/{MAX_GROUP_ROOM_PARTICIPANTS}{' '}
+                            {isBn ? 'যুক্ত হয়েছে' : 'joined'}
                           </span>
                         </div>
 
@@ -1766,25 +2884,78 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
                             ) : (
                               <Copy className="h-3.5 w-3.5" />
                             )}
-                            <span>{copiedRoomCode ? (isBn ? 'কপি হয়েছে' : 'Copied') : (isBn ? 'লিংক কপি' : 'Copy Invite')}</span>
+                            <span>
+                              {copiedRoomCode
+                                ? isBn
+                                  ? 'কপি হয়েছে'
+                                  : 'Copied'
+                                : isBn
+                                  ? 'লিংক কপি'
+                                  : 'Copy Link'}
+                            </span>
                           </button>
                         </div>
 
-                        <div className="mt-3 flex flex-wrap gap-2">
+                        {/* Live Joined Candidates Roster */}
+                        <div className="mt-3 rounded-lg border border-slate-800 bg-[#0E1524] p-2.5">
+                          <div className="flex items-center justify-between text-[11px] text-slate-400">
+                            <span>
+                              {isBn ? 'যুক্ত পরীক্ষার্থীদের তালিকা:' : 'Joined Candidates:'}
+                            </span>
+                            <span className="flex items-center gap-1 text-cyan-300">
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                              {isBn ? 'আরও বন্ধু যোগ দিতে পারেন' : 'Open for invites'}
+                            </span>
+                          </div>
+                          <div className="mt-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
+                            {groupParticipants.map((p) => (
+                              <span
+                                key={p.id}
+                                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold ${
+                                  p.isHost
+                                    ? 'border-amber-400/50 bg-amber-400/15 text-amber-200'
+                                    : 'border-emerald-400/40 bg-emerald-400/10 text-emerald-200'
+                                }`}
+                              >
+                                {p.name}
+                                {p.isHost ? (isBn ? ' (হোস্ট)' : ' (Host)') : ''}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Start Exam for All Button */}
+                        <button
+                          type="button"
+                          onClick={handleHostStartGroupExam}
+                          className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-400 px-4 text-xs font-extrabold text-slate-950 shadow-[0_0_20px_rgba(16,185,129,0.28)] transition-transform hover:bg-emerald-300 active:scale-[0.98]"
+                        >
+                          <Play className="h-4 w-4 fill-slate-950" />
+                          <span>
+                            {isBn
+                              ? `সবার জন্য পরীক্ষা শুরু করুন (${groupParticipants.length} জন)`
+                              : `Start Exam for All (${groupParticipants.length} ${
+                                  groupParticipants.length === 1 ? 'Candidate' : 'Candidates'
+                                })`}
+                          </span>
+                        </button>
+
+                        <div className="mt-2.5 flex flex-wrap gap-2">
                           <a
                             href={buildExamRoomWhatsAppUrl(
                               hostedRoomCode,
                               playerName,
                               selectedExam,
-                              lang
+                              lang,
+                              groupRoomFormat
                             )}
                             target="_blank"
                             rel="noopener noreferrer"
                             onClick={() => soundEngine.playTap()}
-                            className="flex min-h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-400 px-4 text-xs font-bold text-slate-950 hover:bg-emerald-300 whitespace-nowrap"
+                            className="flex min-h-10 flex-1 items-center justify-center gap-2 rounded-xl border border-emerald-400/50 bg-emerald-500/15 px-3 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25 whitespace-nowrap"
                           >
                             <Share2 className="h-3.5 w-3.5" />
-                            <span>{isBn ? 'WhatsApp-এ আমন্ত্রণ' : 'Invite via WhatsApp'}</span>
+                            <span>{isBn ? 'WhatsApp গ্রুপে পাঠান' : 'Invite via WhatsApp'}</span>
                           </a>
 
                           <button
@@ -1792,9 +2963,62 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
                             onClick={handleCancelExamRoom}
                             className="flex min-h-10 items-center justify-center rounded-xl border border-slate-700 px-3.5 text-xs font-semibold text-slate-300 hover:text-white"
                           >
-                            {isBn ? 'বাতিল' : 'Cancel'}
+                            {isBn ? 'বাতিল' : 'Close'}
                           </button>
                         </div>
+                      </div>
+                    ) : roomRole === 'guest' && roomStatus === 'waiting-guest' && joinedRoomCode ? (
+                      <div className="mt-4 rounded-xl border border-emerald-400/45 bg-[#090D16] p-4">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono-tabular text-sm font-extrabold text-emerald-300">
+                            {isBn ? `রুম #${joinedRoomCode}-এ যুক্ত!` : `Joined Room #${joinedRoomCode}!`}
+                          </span>
+                          <span className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            {isBn ? 'হোস্ট শুরু করার অপেক্ষায়...' : 'Waiting for Host...'}
+                          </span>
+                        </div>
+
+                        <p className="mt-2 text-xs text-slate-300">
+                          {groupRoomFormat === 'official'
+                            ? isBn
+                              ? `নির্ধারিত পেপার: ${officialPattern.titleBn} (${officialPattern.totalQuestions} প্রশ্ন · ${officialPattern.totalMarks} নম্বর)`
+                              : `Paper: ${officialPattern.titleEn} (${officialPattern.totalQuestions} Qs · ${officialPattern.totalMarks} Marks)`
+                            : isBn
+                              ? `নির্ধারিত পেপার: ${selectedExamDef.labelBn} · দ্রুত ১০ প্রশ্নের যুদ্ধ`
+                              : `Paper: ${selectedExamDef.labelEn} · Rapid 10-Q Speed Battle`}
+                        </p>
+
+                        <div className="mt-3 rounded-lg border border-slate-800 bg-[#0E1524] p-2.5">
+                          <p className="text-[11px] text-slate-400">
+                            {isBn
+                              ? `রুমের পরীক্ষার্থীরা (${groupParticipants.length} জন):`
+                              : `Candidates in Room (${groupParticipants.length}):`}
+                          </p>
+                          <div className="mt-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
+                            {groupParticipants.map((p) => (
+                              <span
+                                key={p.id}
+                                className={`inline-flex items-center rounded-lg border px-2 py-1 text-[11px] font-semibold ${
+                                  p.id === localParticipantIdRef.current
+                                    ? 'border-cyan-400/60 bg-cyan-400/15 text-cyan-100'
+                                    : 'border-slate-700 bg-slate-900 text-slate-200'
+                                }`}
+                              >
+                                {p.name}
+                                {p.isHost ? (isBn ? ' (হোস্ট)' : ' (Host)') : ''}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={handleCancelExamRoom}
+                          className="mt-3 flex min-h-10 w-full items-center justify-center rounded-xl border border-slate-700 px-3.5 text-xs font-semibold text-slate-300 hover:text-white"
+                        >
+                          {isBn ? 'রুম থেকে বের হন' : 'Leave Room'}
+                        </button>
                       </div>
                     ) : (
                       <div className="mt-4 space-y-3">
@@ -1804,8 +3028,12 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
                           disabled={roomStatus === 'joining'}
                           className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 text-xs font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-60"
                         >
-                          <Swords className="h-4 w-4" />
-                          <span>{isBn ? 'নতুন ৪-সংখ্যার রুম তৈরি করুন' : 'Create 4-Digit Exam Room'}</span>
+                          <Users className="h-4 w-4" />
+                          <span>
+                            {isBn
+                              ? 'নতুন গ্রুপ পরীক্ষা রুম তৈরি করুন'
+                              : 'Create Group Exam Room (4-Digit Code)'}
+                          </span>
                         </button>
 
                         <div className="flex items-center gap-2">
@@ -1906,25 +3134,28 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
   }
 
   /* ============================================================================
-   * STAGE 2: ACTIVE EXAM QUIZ / LIVE 1v1 EXAM BATTLE
+   * STAGE 2: ACTIVE EXAM QUIZ / OFFICIAL CBT MOCK / LIVE GROUP EXAM
    * ============================================================================ */
   if (stage === 'playing' && activeQuestion) {
     const subjectDef = getExamSubjectDef(activeQuestion.subject);
     const questionText = isBn ? activeQuestion.questionBn : activeQuestion.questionEn;
     const optionsList = isBn ? activeQuestion.optionsBn : activeQuestion.optionsEn;
     const explanationText = isBn ? activeQuestion.explanationBn : activeQuestion.explanationEn;
-    const progressPct = Math.round(((currentIndex + (revealed ? 1 : 0)) / questions.length) * 100);
-    const isUrgent = secondsLeft <= 30;
+    const progressPct = isOfficialRun
+      ? Math.round((cbtSelections.size / Math.max(1, questions.length)) * 100)
+      : Math.round(((currentIndex + (revealed ? 1 : 0)) / Math.max(1, questions.length)) * 100);
+    const isUrgent = secondsLeft <= (isOfficialRun ? 120 : 30);
     const isLastQuestion = currentIndex + 1 >= questions.length;
+    const cbtChosenIdx = cbtSelections.get(currentIndex);
+    const isCurrentMarked = markedForReview.has(currentIndex);
+    const activeRoomCodeDisplay = hostedRoomCode ?? joinedRoomCode;
 
-    const myDisplayScore = isBattleRun ? liveBattleSummary.score : liveSoloSummary.score;
-    const showOpponentStrip =
-      activeRunKind === 'battle-p2p' ||
-      (activeRunKind === 'battle-seed' && incomingBattleSeed !== null);
+    const myDisplayScore = isRapidSpeedScoring ? liveBattleSummary.score : liveSoloSummary.score;
+    const showSeededOpponentStrip = isSeededBattleRun && incomingBattleSeed !== null;
 
     return (
       <div className="min-h-[100dvh] w-full overflow-x-hidden bg-[#080C14] text-slate-100 pt-safe pb-safe touch-manipulation overscroll-y-none select-none">
-        <div className="mx-auto flex w-full max-w-3xl flex-col px-4 pt-4 pb-12 sm:px-6 sm:pt-6">
+        <div className="mx-auto flex w-full max-w-3xl flex-col px-4 pt-4 pb-16 sm:px-6 sm:pt-6">
           {/* Top Exam HUD */}
           <header className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex items-center gap-2">
@@ -1947,9 +3178,11 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
                   : `Q ${currentIndex + 1}/${questions.length}`}
               </div>
 
-              <span className={`hidden font-mono-tabular text-xs font-semibold sm:inline ${runLevelTier.accent}`}>
-                · {isBn ? `লে ${activeRunLevel} (${runLevelTier.labelBn})` : `Lv ${activeRunLevel} (${runLevelTier.labelEn})`}
-              </span>
+              {!isOfficialRun && (
+                <span className={`hidden font-mono-tabular text-xs font-semibold sm:inline ${runLevelTier.accent}`}>
+                  · {isBn ? `লে ${activeRunLevel} (${runLevelTier.labelBn})` : `Lv ${activeRunLevel} (${runLevelTier.labelEn})`}
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-2">
@@ -1965,14 +3198,25 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
                 <span>{formatClock(secondsLeft)}</span>
               </div>
 
-              {/* Live Score */}
+              {/* Live Score or CBT Answered Pill */}
               <div className="flex h-10 items-center gap-1.5 rounded-xl border border-slate-800 bg-[#0E1524] px-3 font-mono-tabular text-xs font-bold text-emerald-300">
-                <Target className="h-3.5 w-3.5" />
-                <span>
-                  {isBattleRun
-                    ? `${myDisplayScore} pts`
-                    : `${formatExamScore(myDisplayScore)}/${maxPossibleMarks}`}
-                </span>
+                {isOfficialRun ? (
+                  <>
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span>
+                      {cbtSelections.size}/{questions.length}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Target className="h-3.5 w-3.5" />
+                    <span>
+                      {isRapidSpeedScoring
+                        ? `${myDisplayScore} pts`
+                        : `${formatExamScore(myDisplayScore)}/${maxPossibleMarks}`}
+                    </span>
+                  </>
+                )}
               </div>
 
               <LanguageToggle />
@@ -1992,8 +3236,70 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
             </div>
           </header>
 
-          {/* 1v1 Live Split Scoreboard HUD */}
-          {showOpponentStrip && (
+          {/* Live Group Exam Room Rank Strip + Expandable Live Leaderboard */}
+          {isGroupRun && (
+            <div className="mt-3.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/40 bg-[#0E1524] px-3.5 py-2.5">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1 font-bold text-amber-300">
+                    <Trophy className="h-3.5 w-3.5" />
+                    {isBn
+                      ? `র‍্যাঙ্ক #${myGroupRank}/${Math.max(1, groupParticipants.length)}`
+                      : `Rank #${myGroupRank}/${Math.max(1, groupParticipants.length)}`}
+                  </span>
+                  {activeRoomCodeDisplay && (
+                    <span className="font-mono-tabular text-[11px] text-slate-400">
+                      · {isBn ? `রুম #${activeRoomCodeDisplay}` : `Room #${activeRoomCodeDisplay}`}
+                    </span>
+                  )}
+                  {groupParticipants[0] && (
+                    <span className="hidden text-[11px] text-slate-300 sm:inline">
+                      · {isBn ? 'শীর্ষে:' : 'Leader:'}{' '}
+                      <strong className="text-cyan-300">{groupParticipants[0].name}</strong> (
+                      {formatExamScore(groupParticipants[0].score)}
+                      {activeGroupFormat === 'official'
+                        ? `/${groupParticipants[0].maxMarks}`
+                        : ' pts'}
+                      )
+                    </span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playTap();
+                    setLiveLeaderboardOpen((prev) => !prev);
+                  }}
+                  className="flex min-h-8 items-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-400/15 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-400/25 whitespace-nowrap"
+                >
+                  <Users className="h-3.5 w-3.5" />
+                  <span>
+                    {liveLeaderboardOpen
+                      ? isBn
+                        ? 'লিডারবোর্ড লুকান'
+                        : 'Hide Ranks'
+                      : isBn
+                        ? `লাইভ র‍্যাঙ্ক (${groupParticipants.length})`
+                        : `Live Ranks (${groupParticipants.length})`}
+                  </span>
+                </button>
+              </div>
+
+              {liveLeaderboardOpen && (
+                <GroupExamLeaderboard
+                  participants={groupParticipants}
+                  localParticipantId={localParticipantIdRef.current}
+                  isOfficialFormat={activeGroupFormat === 'official'}
+                  compact
+                  isBn={isBn}
+                />
+              )}
+            </div>
+          )}
+
+          {/* 1v1 Seeded Battle Opponent Target Strip */}
+          {showSeededOpponentStrip && (
             <div className="mt-3.5 grid grid-cols-2 gap-3 rounded-2xl border border-amber-400/35 bg-[#0E1524] p-3">
               <div>
                 <div className="flex items-center justify-between text-xs">
@@ -2027,18 +3333,32 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
                   />
                 </div>
                 <div className="mt-1 font-mono-tabular text-[11px] text-slate-400">
-                  {activeRunKind === 'battle-p2p'
-                    ? `${opponentBattle.correctCount}/${opponentBattle.answeredCount} ${
-                        opponentBattle.finished ? (isBn ? '· সম্পন্ন' : '· Done') : (isBn ? '· লাইভ' : '· Live')
-                      }`
-                    : `${opponentBattle.correctCount}/10 · ${isBn ? 'লক্ষ্য স্কোর' : 'Target'}`}
+                  {opponentBattle.correctCount}/10 · {isBn ? 'লক্ষ্য স্কোর' : 'Target'}
                 </div>
               </div>
             </div>
           )}
 
+          {/* Official CBT Section Tabs & Expandable Question Palette (Q1..Q50/Q80/Q100) */}
+          {isOfficialRun && (
+            <ExamQuestionPalette
+              pattern={officialPattern}
+              questions={questions}
+              currentIndex={currentIndex}
+              selections={cbtSelections}
+              markedForReview={markedForReview}
+              paletteOpen={paletteOpen}
+              isBn={isBn}
+              onTogglePalette={() => {
+                soundEngine.playTap();
+                setPaletteOpen((prev) => !prev);
+              }}
+              onJumpToQuestion={handleJumpToQuestion}
+            />
+          )}
+
           {/* Progress Bar */}
-          <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-slate-800/90">
+          <div className="mt-3.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800/90">
             <div
               className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-300"
               style={{ width: `${progressPct}%` }}
@@ -2046,39 +3366,76 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
           </div>
 
           {/* Question Card */}
-          <main className="mt-5 rounded-2xl border border-slate-800/90 bg-[#0E1524] p-5 sm:p-7">
+          <main className="mt-4 rounded-2xl border border-slate-800/90 bg-[#0E1524] p-5 sm:p-7">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
               <div className="flex flex-wrap items-center gap-2">
+                {activeQuestion.sectionCode && (
+                  <>
+                    <span className="font-mono-tabular font-bold text-amber-300">
+                      {isBn ? `বিভাগ ${activeQuestion.sectionCode}` : `Sec ${activeQuestion.sectionCode}`}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                  </>
+                )}
                 <span className={`font-semibold ${subjectDef.accentClass}`}>
                   {isBn ? subjectDef.shortBn : subjectDef.shortEn}
                 </span>
+                {selectedSubject === 'math' && selectedMathChapter !== 'all' && !isOfficialRun && !isRapidSpeedScoring && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-semibold text-amber-300">
+                      {isBn ? selectedMathChapterDef.labelBn : selectedMathChapterDef.labelEn}
+                    </span>
+                  </>
+                )}
+                {selectedSubject === 'gk' && selectedGkTopic !== 'all' && !isOfficialRun && !isRapidSpeedScoring && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-semibold text-cyan-300">
+                      {isBn ? selectedGkTopicDef.labelBn : selectedGkTopicDef.labelEn}
+                    </span>
+                  </>
+                )}
                 <span aria-hidden="true">·</span>
                 <span>{isBn ? selectedExamDef.labelBn : selectedExamDef.labelEn}</span>
               </div>
               <span className="font-mono-tabular">
-                {isBattleRun
+                {isRapidSpeedScoring
                   ? isBn
-                    ? '১ বনাম ১ · +১০০ ও স্পিড'
-                    : '1v1 · +100 & Speed'
+                    ? '+১০০ ও স্পিড বোনাস'
+                    : '+100 & Speed'
                   : negativeMarking
-                    ? '+2 / −0.25'
-                    : '+2 / 0'}
+                    ? `+${activeMarksPerCorrect} / −${activeNegativePenalty}`
+                    : `+${activeMarksPerCorrect} / 0`}
               </span>
             </div>
 
-            <h2 className="font-display mt-4 text-lg leading-snug font-bold text-slate-50 sm:text-xl">
-              {questionText}
-            </h2>
+            <div className="mt-4 flex items-start justify-between gap-3">
+              <h2 className="font-display text-lg leading-snug font-bold text-slate-50 sm:text-xl">
+                {questionText}
+              </h2>
+              {isOfficialRun && isCurrentMarked && (
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-violet-400/50 bg-violet-500/15 px-2 py-1 text-[10px] font-bold text-violet-200">
+                  <Bookmark className="h-3 w-3 fill-violet-300" />
+                  {isBn ? 'রিভিউ' : 'Review'}
+                </span>
+              )}
+            </div>
 
             {/* 4 Options */}
             <div className="mt-6 grid grid-cols-1 gap-3">
               {optionsList.map((optText, idx) => {
-                const isSelected = currentSelection === idx;
+                const isSelected = isOfficialRun ? cbtChosenIdx === idx : currentSelection === idx;
                 const isRightOption = idx === activeQuestion.correctIndex;
 
                 let stateClasses =
                   'border-slate-800 bg-[#090D16] text-slate-100 hover:border-cyan-400/60 hover:bg-[#111A2D]';
-                if (revealed) {
+                if (isOfficialRun) {
+                  if (isSelected) {
+                    stateClasses =
+                      'border-cyan-400/85 bg-cyan-500/15 text-cyan-50 shadow-[0_0_18px_rgba(6,182,212,0.16)]';
+                  }
+                } else if (revealed) {
                   if (isRightOption) {
                     stateClasses = 'border-emerald-400/80 bg-emerald-500/15 text-emerald-100';
                   } else if (isSelected && !isRightOption) {
@@ -2092,18 +3449,20 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
                   <button
                     key={idx}
                     type="button"
-                    disabled={revealed}
+                    disabled={!isOfficialRun && revealed}
                     onClick={() => handleChooseOption(idx)}
                     className={`flex min-h-[54px] w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left text-sm font-medium transition-all duration-150 active:scale-[0.99] disabled:cursor-default ${stateClasses}`}
                   >
                     <div className="flex items-center gap-3.5">
                       <span
                         className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border font-mono-tabular text-xs font-bold ${
-                          revealed && isRightOption
-                            ? 'border-emerald-400 bg-emerald-400 text-slate-950'
-                            : revealed && isSelected && !isRightOption
-                              ? 'border-rose-400 bg-rose-400 text-slate-950'
-                              : 'border-slate-700 bg-slate-900 text-slate-300'
+                          isOfficialRun && isSelected
+                            ? 'border-cyan-400 bg-cyan-400 text-slate-950'
+                            : !isOfficialRun && revealed && isRightOption
+                              ? 'border-emerald-400 bg-emerald-400 text-slate-950'
+                              : !isOfficialRun && revealed && isSelected && !isRightOption
+                                ? 'border-rose-400 bg-rose-400 text-slate-950'
+                                : 'border-slate-700 bg-slate-900 text-slate-300'
                         }`}
                       >
                         {OPTION_LETTERS[idx]}
@@ -2111,10 +3470,13 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
                       <span className="leading-snug">{optText}</span>
                     </div>
 
-                    {revealed && isRightOption && (
+                    {isOfficialRun && isSelected && (
+                      <CheckCircle2 className="h-5 w-5 shrink-0 text-cyan-300" />
+                    )}
+                    {!isOfficialRun && revealed && isRightOption && (
                       <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" />
                     )}
-                    {revealed && isSelected && !isRightOption && (
+                    {!isOfficialRun && revealed && isSelected && !isRightOption && (
                       <XCircle className="h-5 w-5 shrink-0 text-rose-400" />
                     )}
                   </button>
@@ -2122,8 +3484,8 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
               })}
             </div>
 
-            {/* Instant Step-by-Step Solution Panel */}
-            {revealed && (
+            {/* Instant Step-by-Step Solution Panel (Non-CBT Practice & Rapid Speed Modes) */}
+            {!isOfficialRun && revealed && (
               <div className="animate-lumen-enter mt-5 rounded-xl border border-cyan-400/35 bg-[#090D16] p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span
@@ -2134,20 +3496,20 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
                     }`}
                   >
                     {currentSelection === activeQuestion.correctIndex
-                      ? isBattleRun && lastBattleGain
+                      ? isRapidSpeedScoring && lastBattleGain
                         ? isBn
                           ? `সঠিক উত্তর! +${lastBattleGain.points} পয়েন্ট (+${lastBattleGain.speedBonus} স্পিড বোনাস)`
                           : `Correct! +${lastBattleGain.points} pts (+${lastBattleGain.speedBonus} speed bonus)`
                         : isBn
-                          ? 'সঠিক উত্তর! (+২ নম্বর)'
-                          : 'Correct Answer! (+2 Marks)'
-                      : isBattleRun
+                          ? `সঠিক উত্তর! (+${activeMarksPerCorrect} নম্বর)`
+                          : `Correct Answer! (+${activeMarksPerCorrect} Marks)`
+                      : isRapidSpeedScoring
                         ? isBn
                           ? `ভুল উত্তর (০ পয়েন্ট) · সঠিক: ${OPTION_LETTERS[activeQuestion.correctIndex]}`
                           : `Incorrect (0 pts) · Correct: ${OPTION_LETTERS[activeQuestion.correctIndex]}`
                         : isBn
-                          ? `ভুল উত্তর (${negativeMarking ? '−০.২৫ নম্বর' : '০ নম্বর'}) · সঠিক: ${OPTION_LETTERS[activeQuestion.correctIndex]}`
-                          : `Incorrect (${negativeMarking ? '−0.25 Marks' : '0 Marks'}) · Correct: ${OPTION_LETTERS[activeQuestion.correctIndex]}`}
+                          ? `ভুল উত্তর (${negativeMarking ? `−${activeNegativePenalty} নম্বর` : '০ নম্বর'}) · সঠিক: ${OPTION_LETTERS[activeQuestion.correctIndex]}`
+                          : `Incorrect (${negativeMarking ? `−${activeNegativePenalty} Marks` : '0 Marks'}) · Correct: ${OPTION_LETTERS[activeQuestion.correctIndex]}`}
                   </span>
                   <span className="text-[11px] font-semibold text-cyan-300">
                     {isBn ? 'ধাপে ধাপে সমাধান' : 'Step-by-Step Solution'}
@@ -2158,60 +3520,215 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
             )}
 
             {/* Bottom Controls */}
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-              {!revealed ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={handleSkipQuestion}
-                    className="flex min-h-11 items-center gap-2 rounded-xl border border-slate-700 bg-[#090D16] px-4 py-2.5 text-xs font-semibold text-slate-300 hover:border-slate-600 hover:text-white whitespace-nowrap"
-                  >
-                    <SkipForward className="h-4 w-4" />
-                    <span>{isBn ? 'এড়িয়ে যান (০)' : 'Skip Question (0)'}</span>
-                  </button>
-
-                  {!isBattleRun && (
+            {isOfficialRun ? (
+              <div className="mt-6 space-y-3 border-t border-slate-800/80 pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => finalizeExam(answers, elapsedSeconds)}
-                      className="flex min-h-11 items-center gap-1.5 rounded-xl border border-slate-800 px-3.5 py-2 text-xs font-medium text-slate-400 hover:border-slate-700 hover:text-slate-200 whitespace-nowrap"
+                      disabled={currentIndex === 0}
+                      onClick={() => {
+                        soundEngine.playTap();
+                        setCurrentIndex((prev) => Math.max(0, prev - 1));
+                      }}
+                      className="flex min-h-11 items-center gap-1.5 rounded-xl border border-slate-700 bg-[#090D16] px-3.5 py-2 text-xs font-semibold text-slate-200 hover:border-slate-500 disabled:opacity-40 whitespace-nowrap"
                     >
-                      <span>{isBn ? 'এখনই জমা দিন' : 'Submit Early'}</span>
+                      <ArrowLeft className="h-4 w-4" />
+                      <span>{isBn ? 'পূর্ববর্তী' : 'Prev'}</span>
                     </button>
-                  )}
-                </>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleAdvanceNext}
-                  className="ml-auto flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-cyan-400 px-6 py-3 text-sm font-bold text-slate-950 transition-transform hover:bg-cyan-300 active:scale-[0.98] sm:w-auto whitespace-nowrap"
-                >
-                  <span>
-                    {isLastQuestion
-                      ? isBattleRun
-                        ? isBn
-                          ? '১ বনাম ১ ফলাফল দেখুন'
-                          : 'View 1v1 Battle Result'
+
+                    <button
+                      type="button"
+                      onClick={handleToggleMarkForReview}
+                      className={`flex min-h-11 items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        isCurrentMarked
+                          ? 'border-violet-400/75 bg-violet-500/20 text-violet-100'
+                          : 'border-slate-700 bg-[#090D16] text-slate-300 hover:border-violet-400/50 hover:text-violet-200'
+                      }`}
+                    >
+                      <Bookmark
+                        className={`h-4 w-4 ${isCurrentMarked ? 'fill-violet-300 text-violet-300' : ''}`}
+                      />
+                      <span>{isBn ? 'রিভিউ মার্ক' : 'Mark Review'}</span>
+                    </button>
+
+                    {cbtChosenIdx !== undefined && (
+                      <button
+                        type="button"
+                        onClick={handleClearCbtResponse}
+                        className="flex min-h-11 items-center gap-1.5 rounded-xl border border-slate-800 bg-[#090D16] px-3 py-2 text-xs font-semibold text-slate-400 hover:border-rose-400/50 hover:text-rose-200 whitespace-nowrap"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>{isBn ? 'মুছুন' : 'Clear'}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!isLastQuestion && (
+                      <button
+                        type="button"
+                        onClick={handleAdvanceNext}
+                        className="flex min-h-11 items-center gap-1.5 rounded-xl bg-cyan-400 px-5 py-2.5 text-xs font-bold text-slate-950 transition-transform hover:bg-cyan-300 active:scale-[0.98] whitespace-nowrap"
+                      >
+                        <span>{isBn ? 'পরবর্তী প্রশ্ন' : 'Save & Next'}</span>
+                        <ArrowRight className="h-4 w-4" />
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playTap();
+                        setSubmitConfirmOpen(true);
+                      }}
+                      className="flex min-h-11 items-center gap-1.5 rounded-xl bg-emerald-400 px-5 py-2.5 text-xs font-extrabold text-slate-950 shadow-[0_0_20px_rgba(16,185,129,0.25)] transition-transform hover:bg-emerald-300 active:scale-[0.98] whitespace-nowrap"
+                    >
+                      <CheckCircle2 className="h-4 w-4" />
+                      <span>{isBn ? 'পরীক্ষা জমা দিন' : 'Submit Exam'}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+                {!revealed ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleSkipQuestion}
+                      className="flex min-h-11 items-center gap-2 rounded-xl border border-slate-700 bg-[#090D16] px-4 py-2.5 text-xs font-semibold text-slate-300 hover:border-slate-600 hover:text-white whitespace-nowrap"
+                    >
+                      <SkipForward className="h-4 w-4" />
+                      <span>{isBn ? 'এড়িয়ে যান (০)' : 'Skip Question (0)'}</span>
+                    </button>
+
+                    {!isRapidSpeedScoring && (
+                      <button
+                        type="button"
+                        onClick={() => finalizeExam(answers, elapsedSeconds)}
+                        className="flex min-h-11 items-center gap-1.5 rounded-xl border border-slate-800 px-3.5 py-2 text-xs font-medium text-slate-400 hover:border-slate-700 hover:text-slate-200 whitespace-nowrap"
+                      >
+                        <span>{isBn ? 'এখনই জমা দিন' : 'Submit Early'}</span>
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleAdvanceNext}
+                    className="ml-auto flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-cyan-400 px-6 py-3 text-sm font-bold text-slate-950 transition-transform hover:bg-cyan-300 active:scale-[0.98] sm:w-auto whitespace-nowrap"
+                  >
+                    <span>
+                      {isLastQuestion
+                        ? isGroupRun
+                          ? isBn
+                            ? 'গ্রুপ লিডারবোর্ড দেখুন'
+                            : 'View Group Leaderboard'
+                          : isSeededBattleRun
+                            ? isBn
+                              ? '১ বনাম ১ ফলাফল দেখুন'
+                              : 'View 1v1 Battle Result'
+                            : isBn
+                              ? 'ফলাফল ও স্কোরকার্ড দেখুন'
+                              : 'Finish & View Scorecard'
                         : isBn
-                          ? 'ফলাফল ও স্কোরকার্ড দেখুন'
-                          : 'Finish & View Scorecard'
-                      : isBn
-                        ? 'পরবর্তী প্রশ্ন'
-                        : 'Next Question'}
-                  </span>
-                  <ArrowRight className="h-4 w-4" />
-                </button>
-              )}
-            </div>
+                          ? 'পরবর্তী প্রশ্ন'
+                          : 'Next Question'}
+                    </span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+            )}
           </main>
         </div>
+
+        {/* Inline CBT Submit Confirmation Modal (No window.confirm) */}
+        {isOfficialRun && submitConfirmOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+          >
+            <div className="w-full max-w-md rounded-2xl border border-cyan-400/40 bg-[#0E1524] p-6 shadow-2xl">
+              <h3 className="font-display text-lg font-extrabold text-slate-50">
+                {isBn ? 'পরীক্ষা চূড়ান্তভাবে জমা দেবেন?' : 'Submit Official Mock Exam?'}
+              </h3>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
+                {isBn
+                  ? 'জমা দেওয়ার পর আপনার পূর্ণাঙ্গ বিষয়-ভিত্তিক স্কোরকার্ড ও প্রতিটি প্রশ্নের সমাধান দেখতে পাবেন।'
+                  : 'Once submitted, your complete Subject-Wise Scorecard and step-by-step answer key will be generated.'}
+              </p>
+
+              <div className="mt-4 grid grid-cols-3 gap-2.5 rounded-xl border border-slate-800 bg-[#090D16] p-3 text-center">
+                <div>
+                  <div className="font-mono-tabular text-lg font-extrabold text-emerald-300">
+                    {cbtSelections.size}
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    {isBn ? 'উত্তর দেওয়া' : 'Answered'}
+                  </div>
+                </div>
+                <div>
+                  <div className="font-mono-tabular text-lg font-extrabold text-violet-300">
+                    {markedForReview.size}
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    {isBn ? 'রিভিউ মার্ক' : 'Review'}
+                  </div>
+                </div>
+                <div>
+                  <div className="font-mono-tabular text-lg font-extrabold text-slate-300">
+                    {Math.max(0, questions.length - cbtSelections.size)}
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    {isBn ? 'বাকি আছে' : 'Unanswered'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-5 flex flex-wrap items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playTap();
+                    setSubmitConfirmOpen(false);
+                  }}
+                  className="flex min-h-11 flex-1 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 px-4 text-xs font-semibold text-slate-200 hover:text-white"
+                >
+                  {isBn ? 'পরীক্ষায় ফিরুন' : 'Continue Test'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playTap();
+                    finalizeExam(buildRecordsFromCbtSelections(cbtSelections, questions), elapsedSeconds);
+                  }}
+                  className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-400 px-4 text-xs font-extrabold text-slate-950 hover:bg-emerald-300"
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  <span>{isBn ? 'জমা নিশ্চিত করুন' : 'Confirm Submit'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
 
   /* ============================================================================
-   * STAGE 3: RESULT SCORECARD (SOLO OR 1v1 WINNER VS OPPONENT COMPARISON CARD)
+   * STAGE 3: RESULT SCORECARD (GROUP LEADERBOARD / 1v1 DUEL / OFFICIAL SCORECARD)
    * ============================================================================ */
+  const availableReviewSubjects = Array.from(
+    new Set(questions.map((q) => q.subject))
+  ) as OfficialSectionSubject[];
+  const activeReviewSection =
+    reviewSectionFilter !== 'all' && availableReviewSubjects.includes(reviewSectionFilter)
+      ? reviewSectionFilter
+      : 'all';
+
   const filteredReviewItems = questions
     .map((q, idx) => ({
       q,
@@ -2219,32 +3736,39 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
       record: answers.find((a) => a.questionIndex === idx) ?? null,
     }))
     .filter((item) => {
+      if (activeReviewSection !== 'all' && item.q.subject !== activeReviewSection) {
+        return false;
+      }
       if (reviewFilter === 'wrong') {
         return !item.record || !item.record.isCorrect;
       }
       return true;
     });
 
-  const hasKnownOpponentScore =
-    activeRunKind === 'battle-p2p' ||
-    (activeRunKind === 'battle-seed' && incomingBattleSeed !== null);
+  const hasKnownOpponentScore = isSeededBattleRun && incomingBattleSeed !== null;
 
   const myBattleScore = liveBattleSummary.score;
   const oppBattleScore = opponentBattle.score;
   const battleVerdict: 'win' | 'loss' | 'tie' | 'waiting' = !hasKnownOpponentScore
     ? 'waiting'
-    : activeRunKind === 'battle-p2p' && !opponentBattle.finished
-      ? 'waiting'
-      : myBattleScore > oppBattleScore
-        ? 'win'
-        : myBattleScore < oppBattleScore
-          ? 'loss'
-          : 'tie';
+    : myBattleScore > oppBattleScore
+      ? 'win'
+      : myBattleScore < oppBattleScore
+        ? 'loss'
+        : 'tie';
 
   const beatSoloChallenge =
-    !isBattleRun && activeChallenge !== null && liveSoloSummary.score > activeChallenge.targetScore;
+    activeRunKind === 'solo' &&
+    activeChallenge !== null &&
+    liveSoloSummary.score > activeChallenge.targetScore;
   const tiedSoloChallenge =
-    !isBattleRun && activeChallenge !== null && liveSoloSummary.score === activeChallenge.targetScore;
+    activeRunKind === 'solo' &&
+    activeChallenge !== null &&
+    liveSoloSummary.score === activeChallenge.targetScore;
+
+  const missedCountTotal = isRapidSpeedScoring
+    ? liveBattleSummary.wrongCount + liveBattleSummary.skippedCount
+    : liveSoloSummary.wrongCount + liveSoloSummary.skippedCount;
 
   return (
     <div className="min-h-[100dvh] w-full overflow-x-hidden bg-[#080C14] text-slate-100 pt-safe">
@@ -2270,8 +3794,152 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
           </div>
         </header>
 
-        {/* 1v1 WINNER VS OPPONENT COMPARISON CARD OR SOLO SCORECARD */}
-        {isBattleRun ? (
+        {/* RESULT HERO: GROUP EXAM LEADERBOARD vs 1v1 SEEDED BATTLE vs SOLO SCORECARD */}
+        {isGroupRun ? (
+          <>
+            <section className="mt-5 rounded-2xl border border-amber-400/45 bg-gradient-to-br from-[#161528] via-[#0E1524] to-[#0B1B24] p-6">
+              <div className="flex flex-col justify-between gap-5 md:flex-row md:items-center">
+                <div>
+                  <p className="text-xs font-semibold text-amber-300">
+                    {isBn
+                      ? `গ্রুপ পরীক্ষা রুম #${hostedRoomCode ?? joinedRoomCode ?? ''} · ${
+                          activeGroupFormat === 'official'
+                            ? officialPattern.titleBn
+                            : `${selectedExamDef.labelBn} · দ্রুত ১০ প্রশ্ন`
+                        }`
+                      : `Group Exam Room #${hostedRoomCode ?? joinedRoomCode ?? ''} · ${
+                          activeGroupFormat === 'official'
+                            ? officialPattern.titleEn
+                            : `${selectedExamDef.labelEn} · Rapid 10-Q`
+                        }`}
+                  </p>
+                  <h1 className="font-display mt-1 text-2xl font-extrabold text-slate-50 sm:text-3xl">
+                    {myGroupRank === 1
+                      ? isBn
+                        ? `🏆 র‍্যাঙ্ক #১! আপনি গ্রুপে শীর্ষে আছেন!`
+                        : `🏆 Rank #1! You Lead the Exam Room!`
+                      : isBn
+                        ? `র‍্যাঙ্ক #${myGroupRank} (${groupParticipants.length} জনের মধ্যে)`
+                        : `Finished Rank #${myGroupRank} of ${groupParticipants.length}`}
+                  </h1>
+                  <p className="mt-1 text-xs text-slate-300">
+                    {isBn
+                      ? `প্রোফাইলে +${lastXpEarned} XP যোগ হয়েছে · অন্য বন্ধুরা জমা দেওয়ার সাথে সাথে নিচের লিডারবোর্ড লাইভ আপডেট হবে।`
+                      : `+${lastXpEarned} XP credited to your Profile · Leaderboard updates live as other candidates submit.`}
+                  </p>
+                </div>
+
+                <div className="flex items-baseline gap-2">
+                  <span className="font-mono-tabular text-4xl font-extrabold text-cyan-300 sm:text-5xl">
+                    {activeGroupFormat === 'official'
+                      ? formatExamScore(liveSoloSummary.score)
+                      : liveBattleSummary.score}
+                  </span>
+                  <span className="font-mono-tabular text-base font-semibold text-slate-400">
+                    {activeGroupFormat === 'official' ? `/ ${maxPossibleMarks}` : 'pts'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="mt-5 grid grid-cols-2 gap-4 border-t border-slate-800/80 pt-4 sm:grid-cols-5">
+                <div>
+                  <div className="text-xs text-slate-400">{isBn ? 'সঠিকতা' : 'Accuracy'}</div>
+                  <div className="font-mono-tabular mt-1 text-xl font-bold text-emerald-300">
+                    {activeGroupFormat === 'official'
+                      ? liveSoloSummary.accuracy
+                      : liveBattleSummary.accuracy}
+                    %
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-400">{isBn ? 'সঠিক' : 'Correct'}</div>
+                  <div className="font-mono-tabular mt-1 text-xl font-bold text-slate-50">
+                    {activeGroupFormat === 'official'
+                      ? liveSoloSummary.correctCount
+                      : liveBattleSummary.correctCount}
+                    /{questions.length}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-400">{isBn ? 'ভুল' : 'Wrong'}</div>
+                  <div className="font-mono-tabular mt-1 text-xl font-bold text-rose-300">
+                    {activeGroupFormat === 'official'
+                      ? liveSoloSummary.wrongCount
+                      : liveBattleSummary.wrongCount}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-400">{isBn ? 'সময়' : 'Time Taken'}</div>
+                  <div className="font-mono-tabular mt-1 text-xl font-bold text-slate-100">
+                    {formatClock(elapsedSeconds)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-400">{isBn ? 'অর্জিত XP' : 'Profile XP'}</div>
+                  <div className="font-mono-tabular mt-1 flex items-center gap-1 text-xl font-bold text-amber-300">
+                    <Award className="h-4 w-4" />
+                    <span>+{lastXpEarned}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-slate-800/80 pt-4">
+                {roomRole === 'host' && (
+                  <button
+                    type="button"
+                    onClick={handleHostStartGroupExam}
+                    className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-amber-400 px-5 py-2.5 text-xs font-bold text-slate-950 hover:bg-amber-300 whitespace-nowrap"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                    <span>
+                      {isBn
+                        ? `সবার জন্য নতুন পেপার শুরু (${groupParticipants.length} জন)`
+                        : `Start New Group Paper (${groupParticipants.length})`}
+                    </span>
+                  </button>
+                )}
+
+                {roomRole === 'guest' && p2pConnected && (
+                  <span className="text-xs font-medium text-cyan-300">
+                    {isBn
+                      ? 'হোস্ট নতুন টেস্ট শুরু করলে স্বয়ংক্রিয়ভাবে আপনার ফোনে চালু হবে।'
+                      : 'Stay here — if Host starts a fresh test, it launches automatically.'}
+                  </span>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playTap();
+                    destroyPeer();
+                    setStage('lobby');
+                  }}
+                  className="ml-auto flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-800 bg-[#0E1524] px-4 py-2.5 text-xs font-semibold text-slate-300 hover:text-white whitespace-nowrap"
+                >
+                  <span>{isBn ? 'লবিতে ফিরুন' : 'Back to Exam Lobby'}</span>
+                </button>
+              </div>
+            </section>
+
+            {/* Full Live Multi-Player Group Leaderboard */}
+            <GroupExamLeaderboard
+              participants={groupParticipants}
+              localParticipantId={localParticipantIdRef.current}
+              isOfficialFormat={activeGroupFormat === 'official'}
+              isBn={isBn}
+            />
+
+            {/* Subject-Wise Breakdown Scorecard for Official Group Paper */}
+            {activeGroupFormat === 'official' && (
+              <SubjectWiseScorecard
+                breakdown={detailedSubjectBreakdown}
+                totalScore={liveSoloSummary.score}
+                totalMaxMarks={maxPossibleMarks}
+                isBn={isBn}
+              />
+            )}
+          </>
+        ) : isSeededBattleRun ? (
           <section className="mt-5 rounded-2xl border border-amber-400/45 bg-gradient-to-br from-[#161528] via-[#0E1524] to-[#0B1B24] p-6">
             <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
               <div>
@@ -2293,13 +3961,9 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
                         ? isBn
                           ? '🤝 সমান স্কোরে ড্র!'
                           : '🤝 Dead Heat — It’s a Tie!'
-                        : activeRunKind === 'battle-p2p'
-                          ? isBn
-                            ? '⏳ প্রতিদ্বন্দ্বী শেষ করার অপেক্ষায়...'
-                            : '⏳ Waiting for Opponent to Finish...'
-                          : isBn
-                            ? '⚡ স্কোর লক হয়েছে — এবার বন্ধুকে চ্যালেঞ্জ পাঠান!'
-                            : '⚡ Score Locked — Send Synced Seed to Your Friend!'}
+                        : isBn
+                          ? '⚡ স্কোর লক হয়েছে — এবার বন্ধুকে চ্যালেঞ্জ পাঠান!'
+                          : '⚡ Score Locked — Send Synced Seed to Your Friend!'}
                 </h1>
                 <p className="mt-1 text-xs text-slate-300">
                   {isBn
@@ -2418,21 +4082,13 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
                       <div>
                         <span className="text-slate-400">{isBn ? 'সময়' : 'Time Taken'}</span>
                         <div className="font-mono-tabular mt-0.5 text-sm font-bold text-slate-200">
-                          {opponentBattle.finished
-                            ? formatClock(opponentBattle.timeTakenSec)
-                            : isBn
-                              ? 'খেলছেন...'
-                              : 'Playing...'}
+                          {formatClock(opponentBattle.timeTakenSec)}
                         </div>
                       </div>
                       <div>
                         <span className="text-slate-400">{isBn ? 'স্ট্যাটাস' : 'Status'}</span>
                         <div className="mt-0.5 text-sm font-bold text-cyan-300">
-                          {opponentBattle.finished
-                            ? isBn
-                              ? 'সম্পন্ন'
-                              : 'Finished'
-                            : `${opponentBattle.answeredCount}/10`}
+                          {isBn ? 'সম্পন্ন' : 'Finished'}
                         </div>
                       </div>
                     </div>
@@ -2451,24 +4107,6 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
                 )}
               </div>
             </div>
-
-            {/* Incoming Live Rematch Prompt */}
-            {rematchStatus === 'incoming' && (
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-400/50 bg-emerald-500/15 px-4 py-3">
-                <span className="text-xs font-bold text-emerald-200">
-                  {isBn
-                    ? `${opponentBattle.name} রিম্যাচ খেলতে চান!`
-                    : `${opponentBattle.name} requested a live rematch!`}
-                </span>
-                <button
-                  type="button"
-                  onClick={handleAcceptBattleRematch}
-                  className="rounded-lg bg-emerald-400 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-300"
-                >
-                  {isBn ? 'রিম্যাচ গ্রহণ করুন' : 'Accept Rematch'}
-                </button>
-              </div>
-            )}
 
             {/* Battle Actions */}
             <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-slate-800/80 pt-5">
@@ -2510,20 +4148,14 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
 
               <button
                 type="button"
-                disabled={rematchStatus === 'waiting'}
-                onClick={handleRequestBattleRematch}
-                className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-amber-400 px-5 py-2.5 text-xs font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-60 whitespace-nowrap"
+                onClick={() => {
+                  setIncomingBattleSeed(null);
+                  handleStartSeededBattle(null);
+                }}
+                className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-amber-400 px-5 py-2.5 text-xs font-bold text-slate-950 hover:bg-amber-300 whitespace-nowrap"
               >
                 <RotateCcw className="h-4 w-4" />
-                <span>
-                  {rematchStatus === 'waiting'
-                    ? isBn
-                      ? 'অপেক্ষায়...'
-                      : 'Waiting...'
-                    : isBn
-                      ? 'রিম্যাচ খেলুন'
-                      : 'Play Rematch'}
-                </span>
+                <span>{isBn ? 'নতুন ১ বনাম ১ খেলুন' : 'New 1v1 Battle'}</span>
               </button>
 
               <button
@@ -2540,178 +4172,175 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
             </div>
           </section>
         ) : (
-          /* SOLO SCORECARD */
-          <section className="mt-5 rounded-2xl border border-cyan-400/35 bg-gradient-to-br from-[#0F1B30] via-[#0E1524] to-[#0B1721] p-6">
-            <div className="flex flex-col justify-between gap-6 md:flex-row md:items-center">
-              <div>
-                <p className="text-xs font-semibold text-emerald-300">
-                  {isBn
-                    ? `${selectedExamDef.labelBn} · লেভেল ${activeRunLevel} (${runLevelTier.labelBn}) · ${selectedMode === 'mock' ? '২০-প্রশ্নের মক টেস্ট' : '১০-প্রশ্নের স্প্রিন্ট'}`
-                    : `${selectedExamDef.labelEn} · Level ${activeRunLevel} (${runLevelTier.labelEn}) · ${selectedMode === 'mock' ? '20-Question Mock Test' : '10-Question Sprint'}`}
-                </p>
-                <h1 className="font-display mt-1 text-2xl font-extrabold text-slate-50 sm:text-3xl">
-                  {isBn ? 'পরীক্ষা সম্পন্ন হয়েছে!' : 'Exam Practice Complete!'}
-                </h1>
-                <p className="mt-1.5 text-sm text-slate-300">
-                  {isBn
-                    ? `আপনার প্রোফাইলে +${lastXpEarned} XP যোগ করা হয়েছে এবং সেরা স্কোর সংরক্ষিত হয়েছে।`
-                    : `+${lastXpEarned} XP credited to your Player Profile and stats saved locally.`}
-                </p>
-              </div>
-
-              <div className="flex items-baseline gap-2">
-                <span className="font-mono-tabular text-4xl font-extrabold text-cyan-300 sm:text-5xl">
-                  {formatExamScore(liveSoloSummary.score)}
-                </span>
-                <span className="font-mono-tabular text-base font-semibold text-slate-400">
-                  / {maxPossibleMarks}
-                </span>
-              </div>
-            </div>
-
-            {activeChallenge && (
-              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-sm">
-                <div className="flex items-center gap-2 font-bold text-amber-200">
-                  <Trophy className="h-4 w-4" />
-                  <span>
-                    {beatSoloChallenge
+          /* SOLO SCORECARD (OFFICIAL FULL MOCK / 20-Q / 10-Q SPRINT) */
+          <>
+            <section className="mt-5 rounded-2xl border border-cyan-400/35 bg-gradient-to-br from-[#0F1B30] via-[#0E1524] to-[#0B1721] p-6">
+              <div className="flex flex-col justify-between gap-6 md:flex-row md:items-center">
+                <div>
+                  <p className="text-xs font-semibold text-emerald-300">
+                    {selectedMode === 'official'
                       ? isBn
-                        ? `অভিনন্দন! আপনি ${activeChallenge.challengerName}-কে হারিয়েছেন!`
-                        : `Victory! You beat ${activeChallenge.challengerName}'s score!`
-                      : tiedSoloChallenge
-                        ? isBn
-                          ? `ড্র হয়েছে! ${activeChallenge.challengerName}-এর সমান স্কোর।`
-                          : `It's a Tie with ${activeChallenge.challengerName}!`
-                        : isBn
-                          ? `${activeChallenge.challengerName} এগিয়ে আছেন (${formatExamScore(activeChallenge.targetScore)}) — আবার চেষ্টা করুন!`
-                          : `${activeChallenge.challengerName} leads with ${formatExamScore(activeChallenge.targetScore)} — try again!`}
+                        ? `${officialPattern.titleBn} · পূর্ণাঙ্গ আসল পরীক্ষা মক (${officialPattern.totalQuestions}Q)`
+                        : `${officialPattern.titleEn} · Official Pattern Full Mock (${officialPattern.totalQuestions}Q)`
+                      : isBn
+                        ? `${selectedExamDef.labelBn} · লেভেল ${activeRunLevel} (${runLevelTier.labelBn}) · ${selectedMode === 'mock' ? '২০-প্রশ্নের মক টেস্ট' : '১০-প্রশ্নের স্প্রিন্ট'}`
+                        : `${selectedExamDef.labelEn} · Level ${activeRunLevel} (${runLevelTier.labelEn}) · ${selectedMode === 'mock' ? '20-Question Mock Test' : '10-Question Sprint'}`}
+                  </p>
+                  <h1 className="font-display mt-1 text-2xl font-extrabold text-slate-50 sm:text-3xl">
+                    {selectedMode === 'official'
+                      ? isBn
+                        ? 'পূর্ণাঙ্গ মক টেস্ট সম্পন্ন হয়েছে!'
+                        : 'Official Exam Mock Complete!'
+                      : isBn
+                        ? 'পরীক্ষা সম্পন্ন হয়েছে!'
+                        : 'Exam Practice Complete!'}
+                  </h1>
+                  <p className="mt-1.5 text-sm text-slate-300">
+                    {isBn
+                      ? `আপনার প্রোফাইলে +${lastXpEarned} XP যোগ করা হয়েছে এবং সেরা স্কোর সংরক্ষিত হয়েছে।`
+                      : `+${lastXpEarned} XP credited to your Player Profile and stats saved locally.`}
+                  </p>
+                </div>
+
+                <div className="flex items-baseline gap-2">
+                  <span className="font-mono-tabular text-4xl font-extrabold text-cyan-300 sm:text-5xl">
+                    {formatExamScore(liveSoloSummary.score)}
+                  </span>
+                  <span className="font-mono-tabular text-base font-semibold text-slate-400">
+                    / {maxPossibleMarks}
                   </span>
                 </div>
-                <span className="font-mono-tabular text-xs text-slate-300">
-                  {playerName}: {formatExamScore(liveSoloSummary.score)} vs{' '}
-                  {activeChallenge.challengerName}: {formatExamScore(activeChallenge.targetScore)}
-                </span>
               </div>
-            )}
 
-            <div className="mt-6 grid grid-cols-2 gap-4 border-t border-slate-800/80 pt-5 sm:grid-cols-5">
-              <div>
-                <div className="text-xs text-slate-400">{isBn ? 'সঠিকতা' : 'Accuracy'}</div>
-                <div className="font-mono-tabular mt-1 text-xl font-bold text-emerald-300">
-                  {liveSoloSummary.accuracy}%
-                </div>
-              </div>
-              <div>
-                <div className="text-xs text-slate-400">{isBn ? 'সঠিক' : 'Correct'}</div>
-                <div className="font-mono-tabular mt-1 text-xl font-bold text-slate-50">
-                  {liveSoloSummary.correctCount}
-                </div>
-              </div>
-              <div>
-                <div className="text-xs text-slate-400">{isBn ? 'ভুল' : 'Wrong'}</div>
-                <div className="font-mono-tabular mt-1 text-xl font-bold text-rose-300">
-                  {liveSoloSummary.wrongCount}
-                </div>
-              </div>
-              <div>
-                <div className="text-xs text-slate-400">{isBn ? 'সময়' : 'Time Taken'}</div>
-                <div className="font-mono-tabular mt-1 text-xl font-bold text-slate-100">
-                  {formatClock(elapsedSeconds)}
-                </div>
-              </div>
-              <div>
-                <div className="text-xs text-slate-400">{isBn ? 'অর্জিত XP' : 'Profile XP'}</div>
-                <div className="font-mono-tabular mt-1 flex items-center gap-1 text-xl font-bold text-amber-300">
-                  <Award className="h-4 w-4" />
-                  <span>+{lastXpEarned}</span>
-                </div>
-              </div>
-            </div>
-
-            {subjectBreakdown.length > 0 && (
-              <div className="mt-6 grid grid-cols-1 gap-3 border-t border-slate-800/80 pt-5 sm:grid-cols-2">
-                {subjectBreakdown.map((item) => (
-                  <div key={item.subject} className="space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold text-slate-200">
-                        {isBn ? item.def.shortBn : item.def.shortEn}
-                      </span>
-                      <span className="font-mono-tabular text-slate-400">
-                        {item.correct}/{item.total} ({item.pct}%)
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                      <div
-                        className="h-full rounded-full bg-cyan-400"
-                        style={{ width: `${item.pct}%` }}
-                      />
-                    </div>
+              {activeChallenge && (
+                <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-sm">
+                  <div className="flex items-center gap-2 font-bold text-amber-200">
+                    <Trophy className="h-4 w-4" />
+                    <span>
+                      {beatSoloChallenge
+                        ? isBn
+                          ? `অভিনন্দন! আপনি ${activeChallenge.challengerName}-কে হারিয়েছেন!`
+                          : `Victory! You beat ${activeChallenge.challengerName}'s score!`
+                        : tiedSoloChallenge
+                          ? isBn
+                            ? `ড্র হয়েছে! ${activeChallenge.challengerName}-এর সমান স্কোর।`
+                            : `It's a Tie with ${activeChallenge.challengerName}!`
+                          : isBn
+                            ? `${activeChallenge.challengerName} এগিয়ে আছেন (${formatExamScore(activeChallenge.targetScore)}) — আবার চেষ্টা করুন!`
+                            : `${activeChallenge.challengerName} leads with ${formatExamScore(activeChallenge.targetScore)} — try again!`}
+                    </span>
                   </div>
-                ))}
+                  <span className="font-mono-tabular text-xs text-slate-300">
+                    {playerName}: {formatExamScore(liveSoloSummary.score)} vs{' '}
+                    {activeChallenge.challengerName}: {formatExamScore(activeChallenge.targetScore)}
+                  </span>
+                </div>
+              )}
+
+              <div className="mt-6 grid grid-cols-2 gap-4 border-t border-slate-800/80 pt-5 sm:grid-cols-5">
+                <div>
+                  <div className="text-xs text-slate-400">{isBn ? 'সঠিকতা' : 'Accuracy'}</div>
+                  <div className="font-mono-tabular mt-1 text-xl font-bold text-emerald-300">
+                    {liveSoloSummary.accuracy}%
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-400">{isBn ? 'সঠিক' : 'Correct'}</div>
+                  <div className="font-mono-tabular mt-1 text-xl font-bold text-slate-50">
+                    {liveSoloSummary.correctCount}/{questions.length}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-400">{isBn ? 'ভুল' : 'Wrong'}</div>
+                  <div className="font-mono-tabular mt-1 text-xl font-bold text-rose-300">
+                    {liveSoloSummary.wrongCount}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-400">{isBn ? 'সময়' : 'Time Taken'}</div>
+                  <div className="font-mono-tabular mt-1 text-xl font-bold text-slate-100">
+                    {formatClock(elapsedSeconds)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-400">{isBn ? 'অর্জিত XP' : 'Profile XP'}</div>
+                  <div className="font-mono-tabular mt-1 flex items-center gap-1 text-xl font-bold text-amber-300">
+                    <Award className="h-4 w-4" />
+                    <span>+{lastXpEarned}</span>
+                  </div>
+                </div>
               </div>
-            )}
 
-            <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-slate-800/80 pt-5">
-              <a
-                href={activeWhatsAppShareUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => soundEngine.playTap()}
-                className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-400 px-5 py-2.5 text-xs font-bold text-slate-950 transition-transform hover:bg-emerald-300 active:scale-[0.98] whitespace-nowrap"
-              >
-                <Share2 className="h-4 w-4" />
-                <span>
-                  {isBn
-                    ? 'বন্ধুকে পরীক্ষা চ্যালেঞ্জ পাঠান (WhatsApp)'
-                    : 'Challenge Friend in Exam Quiz'}
-                </span>
-              </a>
+              <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-slate-800/80 pt-5">
+                <a
+                  href={activeWhatsAppShareUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => soundEngine.playTap()}
+                  className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-400 px-5 py-2.5 text-xs font-bold text-slate-950 transition-transform hover:bg-emerald-300 active:scale-[0.98] whitespace-nowrap"
+                >
+                  <Share2 className="h-4 w-4" />
+                  <span>
+                    {isBn
+                      ? 'বন্ধুকে পরীক্ষা চ্যালেঞ্জ পাঠান (WhatsApp)'
+                      : 'Challenge Friend in Exam Quiz'}
+                  </span>
+                </a>
 
-              <button
-                type="button"
-                onClick={handleCopyChallengeLink}
-                className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-700 bg-[#090D16] px-4 py-2.5 text-xs font-semibold text-slate-200 hover:border-cyan-400/60 hover:text-white whitespace-nowrap"
-              >
-                {copiedLink ? (
-                  <Check className="h-4 w-4 text-emerald-400" />
-                ) : (
-                  <Copy className="h-4 w-4" />
-                )}
-                <span>
-                  {copiedLink
-                    ? isBn
-                      ? 'লিংক কপি হয়েছে!'
-                      : 'Link Copied!'
-                    : isBn
-                      ? 'লিংক কপি করুন'
-                      : 'Copy Quiz Link'}
-                </span>
-              </button>
+                <button
+                  type="button"
+                  onClick={handleCopyChallengeLink}
+                  className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-700 bg-[#090D16] px-4 py-2.5 text-xs font-semibold text-slate-200 hover:border-cyan-400/60 hover:text-white whitespace-nowrap"
+                >
+                  {copiedLink ? (
+                    <Check className="h-4 w-4 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-4 w-4" />
+                  )}
+                  <span>
+                    {copiedLink
+                      ? isBn
+                        ? 'লিংক কপি হয়েছে!'
+                        : 'Link Copied!'
+                      : isBn
+                        ? 'লিংক কপি করুন'
+                        : 'Copy Quiz Link'}
+                  </span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveChallenge(null);
-                  handleStartSoloExam();
-                }}
-                className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-cyan-400 px-5 py-2.5 text-xs font-bold text-slate-950 hover:bg-cyan-300 whitespace-nowrap"
-              >
-                <RotateCcw className="h-4 w-4" />
-                <span>{isBn ? 'নতুন র‍্যান্ডম টেস্ট' : 'New Random Test'}</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveChallenge(null);
+                    handleStartSoloExam();
+                  }}
+                  className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-cyan-400 px-5 py-2.5 text-xs font-bold text-slate-950 hover:bg-cyan-300 whitespace-nowrap"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  <span>{isBn ? 'নতুন র‍্যান্ডম টেস্ট' : 'New Random Test'}</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.playTap();
-                  setStage('lobby');
-                }}
-                className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-800 bg-[#0E1524] px-4 py-2.5 text-xs font-semibold text-slate-300 hover:border-slate-700 hover:text-white whitespace-nowrap"
-              >
-                <span>{isBn ? 'পরীক্ষা পরিবর্তন' : 'Change Exam / Mode'}</span>
-              </button>
-            </div>
-          </section>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playTap();
+                    setStage('lobby');
+                  }}
+                  className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-800 bg-[#0E1524] px-4 py-2.5 text-xs font-semibold text-slate-300 hover:border-slate-700 hover:text-white whitespace-nowrap"
+                >
+                  <span>{isBn ? 'পরীক্ষা পরিবর্তন' : 'Change Exam / Mode'}</span>
+                </button>
+              </div>
+            </section>
+
+            {/* Subject-Wise Breakdown Scorecard */}
+            <SubjectWiseScorecard
+              breakdown={detailedSubjectBreakdown}
+              totalScore={liveSoloSummary.score}
+              totalMaxMarks={maxPossibleMarks}
+              isBn={isBn}
+            />
+          </>
         )}
 
         {/* Detailed Step-by-Step Solution Review */}
@@ -2748,27 +4377,58 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                {isBn
-                  ? `ভুল/বাকি (${
-                      isBattleRun
-                        ? liveBattleSummary.wrongCount + liveBattleSummary.skippedCount
-                        : liveSoloSummary.wrongCount + liveSoloSummary.skippedCount
-                    })`
-                  : `Missed (${
-                      isBattleRun
-                        ? liveBattleSummary.wrongCount + liveBattleSummary.skippedCount
-                        : liveSoloSummary.wrongCount + liveSoloSummary.skippedCount
-                    })`}
+                {isBn ? `ভুল/বাকি (${missedCountTotal})` : `Missed (${missedCountTotal})`}
               </button>
             </div>
           </div>
+
+          {/* Section Filter Tabs when Paper Has Multiple Subjects */}
+          {availableReviewSubjects.length > 1 && (
+            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playTap();
+                  setReviewSectionFilter('all');
+                }}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  activeReviewSection === 'all'
+                    ? 'border-emerald-400/75 bg-emerald-400/15 text-emerald-100'
+                    : 'border-slate-800 bg-[#0E1524] text-slate-400 hover:text-white'
+                }`}
+              >
+                {isBn ? 'সব বিভাগ' : 'All Sections'}
+              </button>
+              {availableReviewSubjects.map((subj) => {
+                const sDef = getExamSubjectDef(subj);
+                const active = activeReviewSection === subj;
+                return (
+                  <button
+                    key={subj}
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playTap();
+                      setReviewSectionFilter(subj);
+                    }}
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      active
+                        ? 'border-cyan-400/75 bg-cyan-400/15 text-cyan-100'
+                        : 'border-slate-800 bg-[#0E1524] text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {isBn ? sDef.shortBn : sDef.shortEn}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           <div className="mt-4 space-y-3">
             {filteredReviewItems.length === 0 ? (
               <div className="rounded-2xl border border-emerald-400/35 bg-emerald-500/10 p-5 text-center text-sm font-medium text-emerald-200">
                 {isBn
-                  ? 'অসাধারণ! এই টেস্টে আপনার একটিও ভুল বা বাকি প্রশ্ন নেই!'
-                  : 'Perfect run! You have zero missed or wrong questions in this test.'}
+                  ? 'অসাধারণ! এই বিভাগে আপনার একটিও ভুল বা বাকি প্রশ্ন নেই!'
+                  : 'Perfect run! You have zero missed or wrong questions in this filter.'}
               </div>
             ) : (
               filteredReviewItems.map(({ q, idx, record }) => {
@@ -2789,6 +4449,14 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
                         <span className="font-mono-tabular font-bold text-slate-200">
                           Q{idx + 1}
                         </span>
+                        {q.sectionCode && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono-tabular font-semibold text-amber-300">
+                              {isBn ? `বিভাগ ${q.sectionCode}` : `Sec ${q.sectionCode}`}
+                            </span>
+                          </>
+                        )}
                         <span aria-hidden="true">·</span>
                         <span className={subDef.accentClass}>
                           {isBn ? subDef.shortBn : subDef.shortEn}
@@ -2805,22 +4473,22 @@ export const ExamArenaFlow: React.FC<ExamArenaFlowProps> = ({
                         }`}
                       >
                         {isCorrect
-                          ? isBattleRun
+                          ? isRapidSpeedScoring
                             ? `+${record?.battlePoints ?? 100} pts`
                             : isBn
-                              ? 'সঠিক (+২)'
-                              : 'Correct (+2)'
+                              ? `সঠিক (+${activeMarksPerCorrect})`
+                              : `Correct (+${activeMarksPerCorrect})`
                           : isSkipped
                             ? isBn
                               ? 'এড়িয়ে যাওয়া (০)'
                               : 'Skipped (0)'
-                            : isBattleRun
+                            : isRapidSpeedScoring
                               ? isBn
                                 ? 'ভুল (০)'
                                 : 'Wrong (0)'
                               : isBn
-                                ? `ভুল (${negativeMarking ? '−০.২৫' : '০'})`
-                                : `Wrong (${negativeMarking ? '−0.25' : '0'})`}
+                                ? `ভুল (${negativeMarking ? `−${activeNegativePenalty}` : '০'})`
+                                : `Wrong (${negativeMarking ? `−${activeNegativePenalty}` : '0'})`}
                       </span>
                     </div>
 
