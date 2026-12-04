@@ -35,7 +35,7 @@ jobs:
           rm -rf capacitor.config.* android
           cat << 'EOF' > capacitor.config.json
           {
-            "appId": "com.lumen.braingame",
+          "appId": "com.lumen.braingame.app",
             "appName": "Lumen Brain Game",
             "webDir": "dist"
           }
