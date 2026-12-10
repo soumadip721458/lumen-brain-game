@@ -40,17 +40,7 @@ export const AD_BANNER_CONFIG = {
    * Example — Monetag Banner:
    * `<script async src="https://your-monetag-domain.com/tag.min.js" data-zone="XXXXXXX"></script>`
    */
-  bannerHtml: `<script>
-  atOptions = {
-    'key' : 'aadbdd7364e10dc4ff16fc9d1a4bbfac',
-    'format' : 'iframe',
-    'height' : 50,
-    'width' : 320,
-    'params' : {}
-  };
-</script>
-<script data-cfasync="false" src="https://bicea.org/22/aadbdd7364e10dc4ff16fc9d1a4bbfac"></script>`,
-
+  bannerHtml: '',
   /**
    * Optional Mobile-Only Banner Snippet (320x50 for screens < 640px).
    * If left empty, automatically uses `bannerHtml` on both mobile and desktop.
